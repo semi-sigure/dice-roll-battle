@@ -99,6 +99,11 @@ export class Input {
   clearSlot(device, action, slot) { this.bindings[device][action][slot] = null; this.save(); }
 
   onKeyDown(e) {
+    const tag = e.target?.tagName;
+    if (!this.capture && (tag === 'INPUT' || tag === 'TEXTAREA')) {
+      if (e.code === 'Escape') { e.target.blur(); this.edges.push('back'); }
+      return;
+    }
     if (this.capture) {
       e.preventDefault();
       if (this.capture.device !== 'key') { if (e.code === 'Escape') this.cancelCapture(); return; }

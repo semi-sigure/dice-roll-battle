@@ -50,3 +50,31 @@ button.pad-focus { outline: 3px solid #6bf3ff; outline-offset: 3px; box-shadow: 
 .slot.pad-focus { outline-offset: 1px; }
 button:focus:not(.pad-focus) { outline: none; }
 #settings .card { max-height: 94vh; overflow-y: auto; }
+
+#hud.hidden { display: none; }
+.roster { top: 16px; right: 110px; min-width: 230px; font-size: 15px; }
+.roster.hidden { display: none; }
+.roster .row { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-variant-numeric: tabular-nums; }
+.roster .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.roster .nm { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.roster .out { opacity: 0.4; text-decoration: line-through; }
+.roster .me { font-weight: 800; }
+.roster .stars { color: #ffeb6b; letter-spacing: 1px; }
+.roster .target { font-size: 12px; color: #ff9ad5; margin-top: 6px; }
+#bigText { position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%); font-size: 96px; font-weight: 900; color: #fff; text-shadow: 0 6px 0 #000, 0 0 30px rgba(255, 122, 200, 0.9); pointer-events: none; }
+#bigText.hidden, #spectate.hidden { display: none; }
+#spectate { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.6); padding: 8px 20px; border-radius: 999px; font-weight: 700; color: #ffb0b0; }
+.field { display: block; text-align: left; font-size: 13px; color: #b9b2ff; margin: 8px auto 10px; max-width: 320px; }
+.field input { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 20px; padding: 10px 14px; border-radius: 12px; border: 2px solid #4a3f99; background: #14122b; color: #fff; }
+.field input.code { text-transform: uppercase; letter-spacing: 0.3em; text-align: center; font-weight: 800; }
+.field input:focus { outline: none; border-color: #ff7ac8; }
+.or { color: #8a84c9; margin: 14px 0 4px; font-size: 13px; }
+.msg { min-height: 1.4em; color: #ff9a9a; margin: 10px 0; font-size: 14px; }
+.roomcode { font-size: 64px; font-weight: 900; letter-spacing: 0.25em; color: #ffeb6b; margin: 4px 0; }
+.lobbylist { list-style: none; margin: 14px auto; max-width: 360px; text-align: left; }
+.lobbylist li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin: 6px 0; background: #2f2866; border-radius: 10px; font-size: 17px; }
+.lobbylist .dot { width: 14px; height: 14px; border-radius: 50%; }
+.lobbylist .tag { margin-left: auto; font-size: 12px; color: #b9b2ff; }
+.lobbylist .stars { margin-left: auto; color: #ffeb6b; }
+.lobbylist li.win { outline: 2px solid #ffeb6b; }
+.popup.danger { color: #ff8080; text-shadow: 0 3px 0 #000, 0 0 22px rgba(255, 40, 40, 0.9); }

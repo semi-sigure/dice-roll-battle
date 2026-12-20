@@ -1,7 +1,8 @@
-// ダイスロール・バトル — フィールドのゲームロジック
-// 描画に依存しない純粋なJS。ステップ2でサーバー側でも同じものを動かす。
+// ダイスロール・バトル — 盤面のゲームロジック
+// 描画に依存しない純粋なJS。ブラウザ(練習モード)とサーバー(オンライン対戦)の両方で動く。
 
-export const SIZE = 6;
+export const SIZE = 6; // 練習モードのフィールド(6×6)
+export const VS_W = 6, VS_D = 4; // 対戦の1人分のフィールド(6×4)
 
 export const DIRS = {
   N: { dx: 0, dz: -1 },
@@ -19,12 +20,23 @@ export const TIMING = {
   ghost: 0.3, // せり上がりのうち、透明(すり抜け・上に置ける)な割合
   sink: 6.0, // 1段目で消えたダイスが沈みきるまでの秒数
   fade: 0.6, // 2段目で消えたダイスが消えるまでの秒数
+  jumboFade: 1.2,
 };
+
+export const ATTACK = { perDie: 20, maxPerSend: 12 };
 
 const STEP_UP = 0.5; // これ以下の段差なら歩いて上れる
 const ROLL_ONTO = 0.5; // 沈みかけのダイスがこの高さ以下なら上に転がして乗せられる
+const DROP_HEIGHT = 8;
+const GRAVITY = 28;
 
-// シード付き乱数(オンライン時に全員で同じ結果にするため)
+// 対戦の田の字の配置。時計回り: 左上 → 右上 → 右下 → 左下
+export function vsRegions(n) {
+  const origins = [[0, 0], [VS_W, 0], [VS_W, VS_D], [0, VS_D]];
+  return origins.slice(0, n).map(([x0, z0]) => ({ x0, z0, w: VS_W, d: VS_D }));
+}
+
+// シード付き乱数
 export function makeRng(seed) {
   let a = seed >>> 0;
   return () => {
@@ -48,7 +60,6 @@ export function rollOrientation(o, dir) {
   return o;
 }
 
-// ランダムな正しい向きを作る
 function randomOrientation(rng) {
   let o = { t: 1, n: 2, e: 3 };
   const steps = 4 + Math.floor(rng() * 8);
@@ -57,101 +68,144 @@ function randomOrientation(rng) {
   return o;
 }
 
-export class Field {
-  constructor({ seed = Date.now(), initialDice = 10 } = {}) {
+// 上の目を v にした向き
+function orientationWithTop(v) {
+  for (const seq of ['', 'N', 'NN', 'NNN', 'E', 'W']) {
+    let p = { t: 1, n: 2, e: 3 };
+    for (const c of seq) p = rollOrientation(p, c);
+    if (p.t === v) return p;
+  }
+  return { t: 1, n: 2, e: 3 };
+}
+
+const ACTIVE = (s) => s === 'sinking' || s === 'fading';
+
+export class Board {
+  constructor({ seed = Date.now(), width, depth, regions, initialDice = 8, loseRule = 'two' }) {
     this.rng = makeRng(seed);
-    this.cells = Array.from({ length: SIZE * SIZE }, () => []); // 下から順のダイスid
+    this.width = width;
+    this.depth = depth;
+    this.regions = regions.map((r) => ({ ...r, spawnTimer: 0 }));
+    this.loseRule = loseRule; // 'two' = 2段目まで埋まったら脱落、'floor' = 1段目が埋まったら終わり(練習)
+    this.cells = Array.from({ length: width * depth }, () => []);
+    this.regionOf = new Int8Array(width * depth).fill(-1);
+    this.regions.forEach((r, i) => {
+      for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) this.regionOf[z * width + x] = i;
+    });
     this.dice = new Map();
     this.nextId = 1;
-    this.player = { x: 0, z: 0, action: null };
     this.time = 0;
-    this.score = 0;
-    this.vanished = 0;
-    this.maxChain = 0;
-    this.chainScore = 0; // 今続いている一連のチェインのスコア
-    this.bestChainScore = 0; // MCS
-    this.spawnTimer = 0;
     this.warnings = []; // せり上がり予定のマス {x, z, t}
-    this.gameOver = false;
+    this.pending = []; // 落ちてくる攻撃 {to, delay, jumbo}
     this.events = [];
+    this.players = this.regions.map((r, i) => ({
+      idx: i, x: r.x0, z: r.z0, action: null, alive: true,
+      score: 0, vanished: 0, maxChain: 0, chainScore: 0, bestChainScore: 0,
+      pool: 0, jumboNext: 2, held: null, queued: null,
+    }));
 
-    for (let i = 0; i < initialDice; i++) {
-      const c = this.randomEmptyCell();
-      if (!c) break;
-      this.addDie(c.x, c.z, 'idle', 1);
-    }
-    const start = this.randomEmptyCell();
-    if (start) { this.player.x = start.x; this.player.z = start.z; }
+    this.regions.forEach((r, i) => {
+      for (let k = 0; k < initialDice; k++) {
+        const c = this.randomEmptyCell(i);
+        if (!c) break;
+        this.addDie(c.x, c.z, 'idle', 1);
+      }
+      const start = this.randomEmptyCell(i);
+      if (start) { this.players[i].x = start.x; this.players[i].z = start.z; }
+      r.spawnTimer = 0.5 + this.rng() * 1.5;
+    });
   }
 
+  get gameOver() { return this.players.every((p) => !p.alive); }
+
   // ---------- 基本 ----------
-  inBounds(x, z) { return x >= 0 && z >= 0 && x < SIZE && z < SIZE; }
-  stack(x, z) { return this.cells[z * SIZE + x]; }
+  inBounds(x, z) { return x >= 0 && z >= 0 && x < this.width && z < this.depth && this.regionOf[z * this.width + x] >= 0; }
+  region(x, z) { return this.regionOf[z * this.width + x]; }
+  stack(x, z) { return this.cells[z * this.width + x]; }
   die(id) { return this.dice.get(id); }
 
   addDie(x, z, state, h) {
     const o = randomOrientation(this.rng);
-    const d = { id: this.nextId++, x, z, ...o, state, h, chain: 0, anim: null };
+    const d = { id: this.nextId++, x, z, ...o, state, h, chain: 0, owner: null, anim: null };
     this.dice.set(d.id, d);
     this.stack(x, z).push(d.id);
     return d;
   }
 
+  footprint(d) {
+    if (!d.jumbo) return [[d.x, d.z]];
+    return [[d.x, d.z], [d.x + 1, d.z], [d.x, d.z + 1], [d.x + 1, d.z + 1]];
+  }
+
   removeDie(d) {
-    const s = this.stack(d.x, d.z);
-    const i = s.indexOf(d.id);
-    if (i >= 0) s.splice(i, 1);
+    for (const [x, z] of this.footprint(d)) {
+      if (!this.inBounds(x, z)) continue;
+      const s = this.stack(x, z);
+      for (let i = s.length - 1; i >= 0; i--) if (s[i] === d.id) s.splice(i, 1);
+    }
     this.dice.delete(d.id);
   }
 
-  // セルの一番上の高さ
   topHeight(x, z) {
     const s = this.stack(x, z);
     if (s.length === 0) return 0;
     const lower = this.die(s[0]);
+    if (lower.jumbo) return 2;
     if (s.length === 1) return lower.h;
     return lower.h + this.die(s[1]).h;
   }
 
-  // ダイスの底の高さ
+  levelOf(d) {
+    if (d.jumbo) return 0;
+    return this.stack(d.x, d.z).indexOf(d.id);
+  }
+
   baseHeight(d) {
+    if (d.jumbo) return 0;
     const s = this.stack(d.x, d.z);
     return s.indexOf(d.id) === 1 ? this.die(s[0]).h : 0;
   }
 
   isFloorDie(d) { return this.stack(d.x, d.z)[0] === d.id; }
 
-  randomEmptyCell() {
-    const empty = [];
-    for (let z = 0; z < SIZE; z++)
-      for (let x = 0; x < SIZE; x++)
-        if (this.stack(x, z).length === 0 && !(x === this.player.x && z === this.player.z) && !this.warnings.some((w) => w.x === x && w.z === z) && !this.hasGhost(x, z)) empty.push({ x, z });
-    if (empty.length === 0) return null;
-    return empty[Math.floor(this.rng() * empty.length)];
-  }
+  playerAt(x, z) { return this.players.some((p) => p.alive && p.x === x && p.z === z); }
 
   hasGhost(x, z) {
     for (const d of this.dice.values()) if (d.state === 'ghost' && d.x === x && d.z === z) return true;
     return false;
   }
 
-  // 透明なせり上がりダイス(マスには入れず、すり抜けられる)
+  randomEmptyCell(ri = 0) {
+    const r = this.regions[ri];
+    const empty = [];
+    for (let z = r.z0; z < r.z0 + r.d; z++)
+      for (let x = r.x0; x < r.x0 + r.w; x++)
+        if (this.stack(x, z).length === 0 && !this.playerAt(x, z) && !this.warnings.some((w) => w.x === x && w.z === z) && !this.hasGhost(x, z)) empty.push({ x, z });
+    if (empty.length === 0) return null;
+    return empty[Math.floor(this.rng() * empty.length)];
+  }
+
   addGhost(x, z) {
     const o = randomOrientation(this.rng);
-    const d = { id: this.nextId++, x, z, ...o, state: 'ghost', h: 0, chain: 0, anim: null };
+    const d = { id: this.nextId++, x, z, ...o, state: 'ghost', h: 0, chain: 0, owner: null, anim: null };
     this.dice.set(d.id, d);
     return d;
   }
 
   // ---------- 操作 ----------
-  canAct() { return !this.gameOver && !this.player.action; }
+  canAct(pi = 0) {
+    const p = this.players[pi];
+    return !!p && p.alive && !p.action;
+  }
 
-  move(dirKey) {
-    if (!this.canAct()) return false;
+  move(pi, dirKey) {
+    if (!this.canAct(pi)) return false;
     const dir = DIRS[dirKey];
-    const p = this.player;
+    if (!dir) return false;
+    const p = this.players[pi];
     const nx = p.x + dir.dx, nz = p.z + dir.dz;
-    if (!this.inBounds(nx, nz)) return false;
+    // 自分のフィールドの外には出られない
+    if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
 
     const curStack = this.stack(p.x, p.z);
     const curTop = this.topHeight(p.x, p.z);
@@ -162,63 +216,64 @@ export class Field {
     const standing = curStack.length ? this.die(curStack[curStack.length - 1]) : null;
     if (standing && standing.state === 'rising') {
       if (nbStack.length === 0) return false;
-      this.startPlayerMove(nx, nz, TIMING.walk);
+      this.startPlayerMove(p, nx, nz, TIMING.walk);
       return true;
     }
 
     if (nbTop > curTop + STEP_UP) {
-      // 床の上から、目の前の高いダイスを押す
-      if (curTop < 0.05 && nbStack.length === 1) return this.tryPush(nx, nz, dirKey);
+      // 床の上から、目の前のダイスを押す
+      if (curTop < 0.05 && nbStack.length === 1) return this.tryPush(p, nx, nz, dirKey);
       return false;
     }
 
     // ダイスに乗っていて、行き先が低い → 乗っているダイスを転がす
-    if (curStack.length > 0 && curTop >= 0.95 && nbTop < curTop - STEP_UP) {
-      const rider = this.die(curStack[curStack.length - 1]);
-      if (rider.state === 'idle' && !rider.anim && this.canReceiveRoll(nx, nz)) {
-        return this.doRoll(rider, nx, nz, dirKey);
+    if (standing && curTop >= 0.95 && nbTop < curTop - STEP_UP) {
+      if (standing.state === 'idle' && !standing.anim && !standing.jumbo && this.canReceiveRoll(standing, nx, nz)) {
+        return this.doRoll(p, standing, nx, nz, dirKey);
       }
     }
 
-    // 歩く
-    this.startPlayerMove(nx, nz, TIMING.walk);
+    this.startPlayerMove(p, nx, nz, TIMING.walk);
     return true;
   }
 
-  canReceiveRoll(x, z) {
+  canReceiveRoll(d, x, z) {
     const s = this.stack(x, z);
     if (s.length === 0) return true;
     if (s.length === 1) {
-      const d = this.die(s[0]);
-      return d.state === 'sinking' && d.h <= ROLL_ONTO;
+      const lower = this.die(s[0]);
+      if (lower.jumbo || lower.anim) return false;
+      if (lower.state === 'sinking' && lower.h <= ROLL_ONTO) return true;
+      // 2段目のダイスは、1段目のダイスの上を転がっていける
+      if (lower.state === 'idle' && lower.h >= 0.99 && this.baseHeight(d) >= 0.99) return true;
     }
     return false;
   }
 
-  doRoll(d, nx, nz, dirKey) {
-    const fromBase = this.baseHeight(d);
-    const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: fromBase };
+  doRoll(p, d, nx, nz, dirKey) {
+    const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
     d.x = nx; d.z = nz;
     Object.assign(d, rollOrientation(d, dirKey));
     this.stack(nx, nz).push(d.id);
-    d.anim = { type: 'roll', dir: dirKey, from, elapsed: 0, dur: TIMING.roll };
-    this.startPlayerMove(nx, nz, TIMING.roll, d.id);
+    d.anim = { type: 'roll', dir: dirKey, from, elapsed: 0, dur: TIMING.roll, by: p.idx };
+    this.startPlayerMove(p, nx, nz, TIMING.roll, d.id);
     return true;
   }
 
-  tryPush(x, z, dirKey) {
+  tryPush(p, x, z, dirKey) {
     const d = this.die(this.stack(x, z)[0]);
-    if (d.state !== 'idle' || d.anim || d.h < 0.99) return false;
+    if (d.jumbo || d.state !== 'idle' || d.anim || d.h < 0.99) return false;
     const dir = DIRS[dirKey];
     const tx = x + dir.dx, tz = z + dir.dz;
-    if (!this.inBounds(tx, tz) || this.stack(tx, tz).length > 0) return false;
+    // 境界の向こう(ほかの人のフィールド)へも押し出せる
+    if (!this.inBounds(tx, tz) || this.stack(tx, tz).length > 0 || this.playerAt(tx, tz)) return false;
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: 0 };
     this.removeFromCell(d);
     d.x = tx; d.z = tz;
     this.stack(tx, tz).push(d.id);
-    d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur: TIMING.push };
-    this.startPlayerMove(x, z, TIMING.push);
+    d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur: TIMING.push, by: p.idx };
+    this.startPlayerMove(p, x, z, TIMING.push);
     return true;
   }
 
@@ -227,8 +282,7 @@ export class Field {
     s.splice(s.indexOf(d.id), 1);
   }
 
-  startPlayerMove(nx, nz, dur, ridingId = null) {
-    const p = this.player;
+  startPlayerMove(p, nx, nz, dur, ridingId = null) {
     p.action = { fromX: p.x, fromZ: p.z, fromY: this.topHeight(p.x, p.z), elapsed: 0, dur, ridingId };
     p.x = nx; p.z = nz;
   }
@@ -238,118 +292,273 @@ export class Field {
     if (this.gameOver) return;
     this.time += dt;
 
-    // プレイヤーの移動
-    const p = this.player;
-    if (p.action) {
-      p.action.elapsed += dt;
-      if (p.action.elapsed >= p.action.dur) p.action = null;
+    for (const p of this.players) {
+      if (p.action) {
+        p.action.elapsed += dt;
+        if (p.action.elapsed >= p.action.dur) p.action = null;
+      }
     }
 
-    // ダイスのアニメと状態
     for (const d of [...this.dice.values()]) {
       if (!this.dice.has(d.id)) continue;
       if (d.anim) {
         d.anim.elapsed += dt;
         if (d.anim.elapsed >= d.anim.dur) {
+          const by = d.anim.by;
           d.anim = null;
-          this.settle(d, true);
+          this.settle(d, by);
         }
       }
-      if (d.state === 'ghost') {
-        // 透明なあいだにダイスが置かれたら出現中止
-        if (this.stack(d.x, d.z).length > 0) {
-          this.dice.delete(d.id);
-          this.events.push({ type: 'cancel', x: d.x, z: d.z });
-          continue;
-        }
-        d.h = Math.min(1, d.h + dt / TIMING.rise);
-        if (d.h >= TIMING.ghost) {
-          // 実体化。プレイヤーが立っていたら持ち上がる
-          d.state = 'rising';
-          this.stack(d.x, d.z).push(d.id);
-        }
-      } else if (d.state === 'rising') {
-        d.h = Math.min(1, d.h + dt / TIMING.rise);
-        if (d.h >= 1) { d.state = 'idle'; this.settle(d, false); }
-      } else if (d.state === 'sinking') {
-        d.h -= dt / TIMING.sink;
-        if (d.h <= 0) this.finishSink(d);
-      } else if (d.state === 'fading') {
-        d.fade -= dt / TIMING.fade;
-        if (d.fade <= 0) this.removeDie(d);
+      switch (d.state) {
+        case 'ghost':
+          if (this.stack(d.x, d.z).length > 0) {
+            this.dice.delete(d.id);
+            this.events.push({ type: 'cancel', x: d.x, z: d.z, region: this.region(d.x, d.z) });
+            break;
+          }
+          d.h = Math.min(1, d.h + dt / TIMING.rise);
+          if (d.h >= TIMING.ghost) { d.state = 'rising'; this.stack(d.x, d.z).push(d.id); }
+          break;
+        case 'rising':
+          d.h = Math.min(1, d.h + dt / TIMING.rise);
+          if (d.h >= 1) { d.state = 'idle'; this.settle(d, null); }
+          break;
+        case 'sinking':
+          d.h -= dt / TIMING.sink;
+          if (d.h <= 0) this.finishSink(d);
+          break;
+        case 'fading':
+          d.fade -= dt / (d.jumbo ? TIMING.jumboFade : TIMING.fade);
+          if (d.fade <= 0) this.removeDie(d);
+          break;
+        case 'falling':
+          this.updateFalling(d, dt);
+          break;
       }
     }
 
-    // チェインが途切れたらリセット
-    let anySinking = false;
-    for (const d of this.dice.values()) if (d.state === 'sinking') { anySinking = true; break; }
-    if (!anySinking) this.chainScore = 0;
+    // 一連のチェインが終わったらチェインスコアをリセット
+    const activeOwners = new Set();
+    for (const d of this.dice.values()) if (ACTIVE(d.state) && d.owner != null) activeOwners.add(d.owner);
+    for (const p of this.players) if (!activeOwners.has(p.idx)) p.chainScore = 0;
 
-    // せり上がり: まず雷で予兆を出し、TIMING.warn 秒後にダイスが出てくる
-    this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0) {
-      this.spawnTimer = this.spawnInterval();
-      const c = this.randomEmptyCell();
+    this.updateSpawns(dt);
+
+    // 降ってくる攻撃
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      const a = this.pending[i];
+      a.delay -= dt;
+      if (a.delay > 0) continue;
+      this.pending.splice(i, 1);
+      if (!this.players[a.to].alive) continue;
+      if (a.jumbo) this.dropJumbo(a.to, a.jumbo);
+      else this.dropDie(a.to);
+    }
+
+    this.checkLose();
+  }
+
+  spawnInterval() {
+    const k = Math.min(1, this.time / 180);
+    return 3.0 - 1.8 * k;
+  }
+
+  updateSpawns(dt) {
+    this.regions.forEach((r, i) => {
+      if (!this.players[i].alive) return;
+      r.spawnTimer -= dt;
+      if (r.spawnTimer > 0) return;
+      r.spawnTimer = this.spawnInterval();
+      const c = this.randomEmptyCell(i);
       if (c) {
         this.warnings.push({ x: c.x, z: c.z, t: TIMING.warn });
-        this.events.push({ type: 'warn', x: c.x, z: c.z });
+        this.events.push({ type: 'warn', x: c.x, z: c.z, region: i });
       }
-    }
+    });
     for (let i = this.warnings.length - 1; i >= 0; i--) {
       const w = this.warnings[i];
       w.t -= dt;
       if (w.t > 0) continue;
       this.warnings.splice(i, 1);
-      // 予兆のあいだにダイスが置かれたら取りやめ
-      if (this.stack(w.x, w.z).length === 0) {
+      if (this.stack(w.x, w.z).length === 0 && !this.hasGhost(w.x, w.z)) {
         this.addGhost(w.x, w.z);
-        this.events.push({ type: 'strike', x: w.x, z: w.z });
+        this.events.push({ type: 'strike', x: w.x, z: w.z, region: this.region(w.x, w.z) });
       }
-    }
-
-    // 1段目が全部埋まったらゲームオーバー
-    let filled = 0;
-    for (let i = 0; i < this.cells.length; i++) {
-      const s = this.cells[i];
-      if (s.length > 0 && this.die(s[0]).state !== 'sinking') filled++;
-    }
-    if (filled >= SIZE * SIZE) {
-      this.gameOver = true;
-      this.events.push({ type: 'gameover' });
     }
   }
 
-  spawnInterval() {
-    // 3.0秒から始まり、3分かけて1.2秒まで短くなる
-    const k = Math.min(1, this.time / 180);
-    return 3.0 - 1.8 * k;
+  checkLose() {
+    this.regions.forEach((r, i) => {
+      const p = this.players[i];
+      if (!p.alive) return;
+      let full = true;
+      for (let z = r.z0; z < r.z0 + r.d && full; z++)
+        for (let x = r.x0; x < r.x0 + r.w; x++) {
+          const s = this.stack(x, z);
+          if (this.loseRule === 'floor') {
+            if (s.length === 0 || this.die(s[0]).state === 'sinking') { full = false; break; }
+          } else {
+            const lower = s.length ? this.die(s[0]) : null;
+            if (!lower) { full = false; break; }
+            if (lower.jumbo) { if (ACTIVE(lower.state)) { full = false; break; } continue; }
+            if (s.length < 2 || ACTIVE(lower.state) || ACTIVE(this.die(s[1]).state)) { full = false; break; }
+          }
+        }
+      if (full) {
+        p.alive = false;
+        p.action = null;
+        this.events.push({ type: 'out', player: i });
+        if (this.gameOver || this.players.length === 1) this.events.push({ type: 'gameover' });
+      }
+    });
   }
 
   finishSink(d) {
     const { x, z } = d;
     const lowerValue = d.t;
     const chain = d.chain;
+    const owner = d.owner ?? this.region(x, z);
     this.removeDie(d);
     const s = this.stack(x, z);
     if (s.length === 0) return;
-    // 上に乗っていたダイスが床に降りる
     const upper = this.die(s[0]);
-    if (upper.state === 'fading') return;
-    if (upper.t === lowerValue && upper.t !== 1 && upper.state === 'idle') {
+    if (upper.state !== 'idle' || upper.anim) return;
+    if (upper.t === lowerValue && upper.t !== 1) {
       // 予約チェイン
       upper.state = 'sinking';
       upper.h = 1;
       upper.chain = chain + 1;
+      upper.owner = owner;
       const links = this.component(upper).length;
-      this.addScore(upper.t, links, upper.chain, 2, 1);
-      this.events.push({ type: 'reserve', x, z, chain: upper.chain });
-    } else if (upper.state === 'idle') {
-      this.settle(upper, false);
+      this.addScore(owner, upper.t, links, upper.chain, 2, 1);
+      this.events.push({ type: 'reserve', x, z, chain: upper.chain, player: owner });
+    } else {
+      this.settle(upper, null);
     }
   }
 
+  // ---------- 攻撃 ----------
+  nextAlive(pi) {
+    const n = this.players.length;
+    for (let k = 1; k < n; k++) {
+      const j = (pi + k) % n;
+      if (this.players[j].alive) return j;
+    }
+    return -1;
+  }
+
+  flushAttack(pi) {
+    if (this.players.length < 2) return;
+    const p = this.players[pi];
+    const n = Math.min(Math.floor(p.pool / ATTACK.perDie), ATTACK.maxPerSend);
+    if (n <= 0) return;
+    const to = this.nextAlive(pi);
+    if (to < 0) return;
+    p.pool -= n * ATTACK.perDie;
+    for (let i = 0; i < n; i++) this.pending.push({ to, delay: 0.35 + i * 0.12 + this.rng() * 0.15 });
+    this.events.push({ type: 'attack', from: pi, to, n });
+  }
+
+  sendJumbo(pi, v) {
+    if (this.players.length < 2 || v > 6) return;
+    const to = this.nextAlive(pi);
+    if (to < 0) return;
+    this.pending.push({ to, delay: 0.6, jumbo: v });
+    this.events.push({ type: 'jumbo', from: pi, to, v });
+  }
+
+  dropDie(ri) {
+    const r = this.regions[ri];
+    const spots = [];
+    for (let z = r.z0; z < r.z0 + r.d; z++)
+      for (let x = r.x0; x < r.x0 + r.w; x++) {
+        const s = this.stack(x, z);
+        if (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) spots.push({ x, z });
+      }
+    if (!spots.length) return;
+    const c = spots[Math.floor(this.rng() * spots.length)];
+    const o = randomOrientation(this.rng);
+    const d = { id: this.nextId++, x: c.x, z: c.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT + this.rng() * 2, vy: 0, chain: 0, owner: null, anim: null };
+    this.dice.set(d.id, d);
+  }
+
+  dropJumbo(ri, v) {
+    const r = this.regions[ri];
+    let best = null, bestCost = Infinity;
+    for (let z = r.z0; z < r.z0 + r.d - 1; z++)
+      for (let x = r.x0; x < r.x0 + r.w - 1; x++) {
+        let cost = 0, blocked = false;
+        for (const [cx, cz] of [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]]) {
+          const s = this.stack(cx, cz);
+          if (s.some((id) => this.die(id).jumbo)) blocked = true;
+          cost += s.length;
+        }
+        if (blocked) continue;
+        cost += this.rng() * 0.5;
+        if (cost < bestCost) { bestCost = cost; best = { x, z }; }
+      }
+    if (!best) return;
+    const o = orientationWithTop(v);
+    const d = { id: this.nextId++, x: best.x, z: best.z, ...o, jumbo: true, state: 'falling', h: 1, y: DROP_HEIGHT + 2, vy: 0, chain: 0, owner: null, anim: null };
+    this.dice.set(d.id, d);
+  }
+
+  updateFalling(d, dt) {
+    d.vy += GRAVITY * dt;
+    d.y -= d.vy * dt;
+    if (d.jumbo) {
+      if (d.y > 0) return;
+      // ジャンボは着地したマスのダイスを押しつぶす
+      for (const [x, z] of this.footprint(d)) {
+        for (const id of [...this.stack(x, z)]) this.removeDie(this.die(id));
+        for (const g of [...this.dice.values()]) if (g.state === 'ghost' && g.x === x && g.z === z) this.dice.delete(g.id);
+        this.warnings = this.warnings.filter((w) => !(w.x === x && w.z === z));
+        this.stack(x, z).push(d.id, d.id);
+      }
+      d.state = 'idle';
+      d.y = 0;
+      this.events.push({ type: 'land', jumbo: true, x: d.x, z: d.z, region: this.region(d.x, d.z) });
+      return;
+    }
+    const top = this.topHeight(d.x, d.z);
+    if (d.y > top) return;
+    const s = this.stack(d.x, d.z);
+    if (s.length >= 2 || (s.length && this.die(s[0]).jumbo)) {
+      // 着地先が埋まっていたら消える
+      this.dice.delete(d.id);
+      return;
+    }
+    s.push(d.id);
+    d.state = 'idle';
+    d.h = 1;
+    delete d.y; delete d.vy;
+    this.events.push({ type: 'land', x: d.x, z: d.z, region: this.region(d.x, d.z) });
+  }
+
   // ---------- 消える判定 ----------
-  // 同じ目で、床にあり、つながっているダイス(沈み中も含む)
+  neighbors(d) {
+    const out = [];
+    const cells = this.footprint(d);
+    const inFoot = (x, z) => cells.some(([a, b]) => a === x && b === z);
+    const levels = d.jumbo ? [0, 1] : [this.levelOf(d)];
+    for (const [cx, cz] of cells)
+      for (const k in DIRS) {
+        const nx = cx + DIRS[k].dx, nz = cz + DIRS[k].dz;
+        if (!this.inBounds(nx, nz) || inFoot(nx, nz)) continue;
+        const s = this.stack(nx, nz);
+        for (const lv of levels) {
+          const id = s[lv];
+          if (id != null && id !== d.id) {
+            const o = this.die(id);
+            // ジャンボは1段目・2段目どちらのダイスともつながる
+            if (o.jumbo || lv === this.levelOf(o)) out.push(o);
+          }
+        }
+      }
+    return out;
+  }
+
+  // 同じ目でつながっているダイス(消えかけも含む)
   component(start) {
     const v = start.t;
     const seen = new Set([start.id]);
@@ -357,14 +566,9 @@ export class Field {
     const q = [start];
     while (q.length) {
       const d = q.pop();
-      for (const k in DIRS) {
-        const nx = d.x + DIRS[k].dx, nz = d.z + DIRS[k].dz;
-        if (!this.inBounds(nx, nz)) continue;
-        const s = this.stack(nx, nz);
-        if (s.length === 0) continue;
-        const o = this.die(s[0]);
+      for (const o of this.neighbors(d)) {
         if (seen.has(o.id) || o.t !== v || o.anim) continue;
-        if (o.state !== 'idle' && o.state !== 'sinking') continue;
+        if (o.state !== 'idle' && !ACTIVE(o.state)) continue;
         seen.add(o.id);
         out.push(o);
         q.push(o);
@@ -373,73 +577,173 @@ export class Field {
     return out;
   }
 
-  settle(d, byPlayer) {
-    if (!this.dice.has(d.id) || d.state !== 'idle') return;
-    if (!this.isFloorDie(d)) return; // 沈みかけのダイスの上に乗っているあいだは判定しない
+  vanish(o, chain, owner) {
+    o.chain = chain;
+    o.owner = owner;
+    if (o.jumbo) {
+      o.state = 'fading'; o.fade = 1;
+      this.events.push({ type: 'jumboVanish', player: owner, v: o.t });
+      this.sendJumbo(owner, o.t + 1);
+    } else if (this.levelOf(o) === 0) {
+      o.state = 'sinking'; o.h = 1;
+    } else {
+      o.state = 'fading'; o.fade = 1;
+    }
+  }
+
+  settle(d, by) {
+    if (!this.dice.has(d.id) || d.state !== 'idle' || d.anim) return;
+    const lv = this.levelOf(d);
+    if (lv < 0) return;
+    if (lv === 1 && this.die(this.stack(d.x, d.z)[0]).state !== 'idle') return; // 沈みかけの上は予約チェインで判定
+    const owner = by ?? this.region(d.x, d.z);
 
     if (d.t === 1) {
-      if (byPlayer) this.checkHappyOne(d);
+      if (by != null) this.checkHappyOne(d, by);
       return;
     }
 
     const comp = this.component(d);
-    const sinking = comp.filter((o) => o.state === 'sinking');
+    const active = comp.filter((o) => ACTIVE(o.state));
     const fresh = comp.filter((o) => o.state === 'idle');
 
-    if (sinking.length > 0) {
-      // チェイン
-      const chain = Math.max(...sinking.map((o) => o.chain)) + 1;
-      for (const o of fresh) { o.state = 'sinking'; o.chain = chain; o.h = 1; }
-      this.addScore(d.t, comp.length, chain, 1, fresh.length);
-      this.events.push({ type: 'chain', x: d.x, z: d.z, chain, value: d.t });
+    if (active.length > 0) {
+      const chain = Math.max(...active.map((o) => o.chain)) + 1;
+      for (const o of fresh) this.vanish(o, chain, owner);
+      const snatch = active.some((o) => o.owner != null && o.owner !== owner);
+      this.addScore(owner, d.t, comp.length, chain, 1, fresh.length);
+      this.events.push({ type: 'chain', x: d.x, z: d.z, chain, value: d.t, player: owner, snatch });
     } else if (comp.length >= d.t) {
-      // バニッシュ
-      for (const o of comp) { o.state = 'sinking'; o.chain = 1; o.h = 1; }
-      this.addScore(d.t, comp.length, 1, 1, comp.length);
-      this.events.push({ type: 'vanish', x: d.x, z: d.z, value: d.t, links: comp.length });
+      for (const o of comp) this.vanish(o, 1, owner);
+      this.addScore(owner, d.t, comp.length, 1, 1, comp.length);
+      this.events.push({ type: 'vanish', x: d.x, z: d.z, value: d.t, links: comp.length, player: owner });
     }
   }
 
-  checkHappyOne(d) {
-    let touching = false;
-    for (const k in DIRS) {
-      const nx = d.x + DIRS[k].dx, nz = d.z + DIRS[k].dz;
-      if (!this.inBounds(nx, nz)) continue;
-      const s = this.stack(nx, nz);
-      if (s.length && this.die(s[0]).state === 'sinking') { touching = true; break; }
-    }
-    if (!touching) return;
-
-    const p = this.player;
-    const pStack = this.stack(p.x, p.z);
-    const underFoot = pStack.length ? pStack[pStack.length - 1] : null;
+  checkHappyOne(d, pi) {
+    if (!this.neighbors(d).some((o) => ACTIVE(o.state))) return;
+    const p = this.players[pi];
+    const ps = this.stack(p.x, p.z);
+    const underFoot = ps.length ? ps[ps.length - 1] : null;
     let count = 0;
     for (const o of this.dice.values()) {
-      if (o.t !== 1 || o.state !== 'idle' || o.anim || o.id === underFoot) continue;
-      if (this.isFloorDie(o)) { o.state = 'sinking'; o.chain = 1; o.h = 1; }
-      else { o.state = 'fading'; o.fade = 1; }
+      if (o.t !== 1 || o.state !== 'idle' || o.anim || o.jumbo || o.id === underFoot) continue;
+      if (this.region(o.x, o.z) !== pi) continue;
+      this.vanish(o, 1, pi);
       count++;
     }
-    if (count > 0) {
-      this.score += count;
-      this.vanished += count;
-      this.events.push({ type: 'happy', count });
-    }
+    if (count === 0) return;
+    p.score += count;
+    p.vanished += count;
+    p.chainScore += count;
+    p.bestChainScore = Math.max(p.bestChainScore, p.chainScore);
+    p.pool += count;
+    this.events.push({ type: 'happy', count, player: pi });
+    if (!p.happyDone) { p.happyDone = true; this.sendJumbo(pi, 2); }
+    this.flushAttack(pi);
   }
 
-  addScore(value, links, chain, mult, diceCount) {
+  addScore(pi, value, links, chain, mult, diceCount) {
+    const p = this.players[pi];
+    if (!p) return;
     const pts = value * links * chain * mult;
-    this.score += pts;
-    this.chainScore += pts;
-    this.bestChainScore = Math.max(this.bestChainScore, this.chainScore);
-    this.maxChain = Math.max(this.maxChain, chain);
-    this.vanished += diceCount;
-    this.events.push({ type: 'score', pts, value, links, chain });
+    p.score += pts;
+    p.chainScore += pts;
+    p.bestChainScore = Math.max(p.bestChainScore, p.chainScore);
+    p.maxChain = Math.max(p.maxChain, chain);
+    p.vanished += diceCount;
+    p.pool += pts;
+    this.events.push({ type: 'score', pts, value, links, chain, player: pi });
+    this.flushAttack(pi); // チェインの途中でも攻撃
   }
 
-  // 足元のダイス
-  footDie() {
-    const s = this.stack(this.player.x, this.player.z);
+  footDie(pi = 0) {
+    const p = this.players[pi];
+    const s = this.stack(p.x, p.z);
     return s.length ? this.die(s[s.length - 1]) : null;
   }
+
+  // ---------- 通信用 ----------
+  snapshot() {
+    const ST = { idle: 0, rising: 1, ghost: 2, sinking: 3, fading: 4, falling: 5 };
+    const dice = [];
+    for (const d of this.dice.values()) {
+      const a = d.anim;
+      dice.push([d.id, d.x, d.z, d.t, d.n, d.e, ST[d.state], +d.h.toFixed(3), this.levelOf(d), d.chain, d.fade != null ? +d.fade.toFixed(3) : 0,
+        d.y != null ? +d.y.toFixed(3) : 0, d.vy != null ? +d.vy.toFixed(2) : 0, d.jumbo ? 1 : 0,
+        a ? [a.type, a.dir, a.from.x, a.from.z, a.from.t, a.from.n, a.from.e, a.from.base, +a.elapsed.toFixed(3), a.dur] : 0, d.owner ?? -1]);
+    }
+    return {
+      w: this.width, d: this.depth, time: +this.time.toFixed(2),
+      regions: this.regions.map(({ x0, z0, w, d }) => [x0, z0, w, d]),
+      players: this.players.map((p) => ({
+        x: p.x, z: p.z, alive: p.alive, score: p.score, vanished: p.vanished, maxChain: p.maxChain, bestChainScore: p.bestChainScore,
+        action: p.action ? { ...p.action, elapsed: +p.action.elapsed.toFixed(3) } : null,
+      })),
+      dice,
+      warnings: this.warnings.map((w) => [w.x, w.z, +w.t.toFixed(2)]),
+    };
+  }
+
+  // スナップショットから表示用の盤面を作る(クライアント側)
+  static fromSnapshot(s) {
+    const ST = ['idle', 'rising', 'ghost', 'sinking', 'fading', 'falling'];
+    const b = Object.create(Board.prototype);
+    b.width = s.w; b.depth = s.d; b.time = s.time;
+    b.regions = s.regions.map(([x0, z0, w, d]) => ({ x0, z0, w, d }));
+    b.cells = Array.from({ length: s.w * s.d }, () => []);
+    b.regionOf = new Int8Array(s.w * s.d).fill(-1);
+    b.regions.forEach((r, i) => { for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) b.regionOf[z * s.w + x] = i; });
+    b.players = s.players.map((p, i) => ({ idx: i, ...p, action: p.action ? { ...p.action } : null }));
+    b.dice = new Map();
+    b.events = [];
+    b.pending = [];
+    b.warnings = s.warnings.map(([x, z, t]) => ({ x, z, t }));
+    const rows = [...s.dice].sort((a, c) => a[8] - c[8]);
+    for (const r of rows) {
+      const [id, x, z, t, n, e, st, h, lv, chain, fade, y, vy, jumbo, a, owner] = r;
+      const d = { id, x, z, t, n, e, state: ST[st], h, chain, owner: owner >= 0 ? owner : null, anim: null };
+      if (fade) d.fade = fade;
+      if (ST[st] === 'falling') { d.y = y; d.vy = vy; }
+      if (jumbo) d.jumbo = true;
+      if (a) d.anim = { type: a[0], dir: a[1], from: { x: a[2], z: a[3], t: a[4], n: a[5], e: a[6], base: a[7] }, elapsed: a[8], dur: a[9] };
+      b.dice.set(id, d);
+      if (lv < 0) continue;
+      if (jumbo && ST[st] !== 'falling') { for (const [fx, fz] of [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]]) b.cells[fz * s.w + fx].push(id, id); }
+      else b.cells[z * s.w + x][lv] = id;
+    }
+    for (const c of b.cells) for (let i = c.length - 1; i >= 0; i--) if (c[i] == null) c.splice(i, 1);
+    return b;
+  }
+
+  // 次のスナップショットが届くまで、見た目だけ進める
+  visualUpdate(dt) {
+    this.time += dt;
+    for (const p of this.players) if (p.action) p.action.elapsed = Math.min(p.action.dur, p.action.elapsed + dt);
+    for (const w of this.warnings) w.t = Math.max(0, w.t - dt);
+    for (const d of this.dice.values()) {
+      if (d.anim) d.anim.elapsed = Math.min(d.anim.dur, d.anim.elapsed + dt);
+      if (d.state === 'rising' || d.state === 'ghost') d.h = Math.min(1, d.h + dt / TIMING.rise);
+      else if (d.state === 'sinking') d.h = Math.max(0, d.h - dt / TIMING.sink);
+      else if (d.state === 'fading') d.fade = Math.max(0, d.fade - dt / (d.jumbo ? TIMING.jumboFade : TIMING.fade));
+      else if (d.state === 'falling') { d.vy += GRAVITY * dt; d.y = Math.max(d.jumbo ? 0 : this.topHeight(d.x, d.z), d.y - d.vy * dt); }
+    }
+  }
+}
+
+// 練習モード(6×6、ひとり)
+export class Field extends Board {
+  constructor({ seed = Date.now(), initialDice = 10 } = {}) {
+    super({ seed, width: SIZE, depth: SIZE, regions: [{ x0: 0, z0: 0, w: SIZE, d: SIZE }], initialDice, loseRule: 'floor' });
+  }
+  get player() { return this.players[0]; }
+  get score() { return this.players[0].score; }
+  get vanished() { return this.players[0].vanished; }
+  get maxChain() { return this.players[0].maxChain; }
+  get bestChainScore() { return this.players[0].bestChainScore; }
+  get spawnTimer() { return this.regions[0].spawnTimer; }
+  set spawnTimer(v) { this.regions[0].spawnTimer = v; }
+  canAct() { return super.canAct(0); }
+  move(dir) { return super.move(0, dir); }
+  settle(d, by) { return super.settle(d, by === true ? 0 : by === false ? null : by); }
 }

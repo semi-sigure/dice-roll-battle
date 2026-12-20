@@ -1,0 +1,202 @@
+// node tests/board.test.js — 対戦用の盤面のテスト
+import assert from 'node:assert/strict';
+import { Board, vsRegions, TIMING, ATTACK, VS_W, VS_D, rollOrientation } from '../src/shared/field.js';
+
+let passed = 0;
+function test(name, fn) { fn(); passed++; console.log('ok -', name); }
+
+function vs(n = 4) {
+  const b = new Board({ seed: 5, width: VS_W * 2, depth: VS_D * 2, regions: vsRegions(n), initialDice: 0 });
+  for (const r of b.regions) r.spawnTimer = 9999;
+  b.spawnInterval = () => 9999;
+  // テストの邪魔にならないよう、各プレイヤーを外側の角に置く
+  [[0, 3], [11, 3], [11, 7], [0, 7]].slice(0, n).forEach(([x, z], i) => { b.players[i].x = x; b.players[i].z = z; });
+  return b;
+}
+function put(b, x, z, t, state = 'idle') {
+  const n = t === 2 || t === 5 ? 1 : 2;
+  const e = [1, 2, 3, 4, 5, 6].find((v) => v !== t && v !== 7 - t && v !== n && v !== 7 - n);
+  const d = b.addDie(x, z, state, 1);
+  Object.assign(d, { t, n, e });
+  return d;
+}
+function run(b, sec) { for (let i = 0; i < Math.round(sec * 60); i++) b.update(1 / 60); }
+function place(b, pi, x, z) { b.players[pi].x = x; b.players[pi].z = z; }
+
+test('田の字の配置: 6×4が4つ、時計回り', () => {
+  const r = vsRegions(4);
+  assert.deepEqual(r.map((q) => [q.x0, q.z0]), [[0, 0], [6, 0], [6, 4], [0, 4]]);
+  const b = vs(2);
+  assert.equal(b.inBounds(3, 6), false); // 2人なら下の段は使わない
+});
+
+test('自分のフィールドの外には歩いて出られない', () => {
+  const b = vs();
+  place(b, 0, 5, 0);
+  assert.equal(b.move(0, 'E'), false);
+  assert.equal(b.players[0].x, 5);
+});
+
+test('境界の向こうへダイスを押し出せる', () => {
+  const b = vs();
+  const d = put(b, 5, 1, 4);
+  place(b, 0, 4, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(d.x, 6);
+  assert.equal(b.players[0].x, 5);
+});
+
+test('2段目のダイスは1段目のダイスの上を転がっていける', () => {
+  const b = vs();
+  put(b, 1, 1, 6); put(b, 2, 1, 6);
+  const top = b.addDie(1, 1, 'idle', 1);
+  Object.assign(top, { t: 3, n: 2, e: 6 });
+  place(b, 0, 1, 1);
+  assert.equal(b.topHeight(1, 1), 2);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(top.x, 2);
+  assert.equal(b.levelOf(top), 1);
+  assert.equal(top.t, 1); // 東へ転がすと 7-e
+});
+
+test('2段目で消えたダイスは沈まずにそのまま消え、下は残る', () => {
+  const b = vs();
+  const l1 = put(b, 0, 0, 5), l2 = put(b, 1, 0, 5);
+  const u1 = put(b, 0, 0, 2), u2 = put(b, 1, 0, 2);
+  b.settle(u2, 0);
+  assert.equal(u1.state, 'fading');
+  run(b, TIMING.fade + 0.05);
+  assert.ok(!b.dice.has(u1.id) && !b.dice.has(u2.id));
+  assert.ok(b.dice.has(l1.id) && b.dice.has(l2.id));
+  assert.equal(l1.state, 'idle');
+});
+
+test('1段目と2段目のダイスはつながらない', () => {
+  const b = vs();
+  put(b, 0, 0, 6); const u = put(b, 0, 0, 2);
+  put(b, 1, 0, 2);
+  b.settle(u, 0);
+  assert.equal(u.state, 'idle');
+});
+
+test('スコア20点ごとに、時計回りで次の人へダイスが降る', () => {
+  const b = vs();
+  // 4を4個 → 4×4×1 = 16点(まだ攻撃なし)、つづけて5を5個 → 25点 合計41点 → 2個
+  for (let i = 0; i < 4; i++) put(b, i, 0, 4);
+  b.settle(b.die(b.stack(3, 0)[0]), 0);
+  assert.equal(b.pending.length, 0);
+  for (let i = 0; i < 5; i++) put(b, i, 2, 5);
+  b.settle(b.die(b.stack(4, 2)[0]), 0);
+  assert.equal(b.pending.length, 2);
+  assert.ok(b.pending.every((a) => a.to === 1));
+  assert.equal(b.players[0].pool, 41 - 2 * ATTACK.perDie);
+  run(b, 3);
+  const inRegion1 = [...b.dice.values()].filter((d) => b.region(d.x, d.z) === 1 && d.state === 'idle');
+  assert.equal(inRegion1.length, 2);
+});
+
+test('チェインの途中でも攻撃が出る', () => {
+  const b = vs();
+  for (let i = 0; i < 3; i++) put(b, i, 0, 3);
+  b.settle(b.die(b.stack(2, 0)[0]), 0); // 9点
+  const d = put(b, 3, 0, 3);
+  b.settle(d, 0); // 3×4×2 = 24点 → 合計33点 → 1個
+  assert.equal(b.pending.length, 1);
+  assert.ok([...b.dice.values()].some((o) => o.state === 'sinking'));
+});
+
+test('狙う相手が脱落していたら、さらに次の人へ', () => {
+  const b = vs();
+  b.players[1].alive = false;
+  assert.equal(b.nextAlive(0), 2);
+  b.players[2].alive = false;
+  assert.equal(b.nextAlive(0), 3);
+  assert.equal(b.nextAlive(3), 0);
+});
+
+test('降ってきたダイスが自分の上に落ちると、その上に押し上げられる', () => {
+  const b = vs();
+  place(b, 1, 7, 1);
+  b.pending.push({ to: 1, delay: 0 });
+  // 着地先を固定するため、ほかのマスを2段で埋める
+  for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) if (!(x === 7 && z === 1)) { put(b, x, z, 6); put(b, x, z, 6); }
+  run(b, 2);
+  assert.equal(b.stack(7, 1).length, 1);
+  assert.equal(b.topHeight(7, 1), 1);
+});
+
+test('2段目まで埋まると脱落', () => {
+  const b = vs();
+  for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) { put(b, x, z, 6); put(b, x, z, 6); }
+  b.update(0.01);
+  assert.equal(b.players[1].alive, false);
+  assert.ok(b.events.some((e) => e.type === 'out' && e.player === 1));
+});
+
+test('最初のハッピーワンで相手に2のジャンボダイス、消すと次は3', () => {
+  const b = vs();
+  put(b, 0, 0, 2); const s = put(b, 1, 0, 2);
+  b.settle(s, 0);
+  put(b, 3, 3, 1);
+  const one = put(b, 2, 0, 1);
+  place(b, 0, 2, 0);
+  b.settle(one, 0);
+  const j = b.pending.find((a) => a.jumbo);
+  assert.equal(j.jumbo, 2);
+  assert.equal(j.to, 1);
+  run(b, 3);
+  const jumbo = [...b.dice.values()].find((d) => d.jumbo);
+  assert.ok(jumbo && jumbo.state === 'idle');
+  assert.equal(jumbo.t, 2);
+  assert.equal(b.topHeight(jumbo.x, jumbo.z), 2);
+  // 1段目の2と2段目の2の両方がジャンボにつながる(ジャンボ+1段目1個 = 2個で消える)
+  const nx = jumbo.x === 6 ? jumbo.x + 2 : jumbo.x - 1;
+  const d = put(b, nx, jumbo.z, 2);
+  b.settle(d, 1);
+  assert.equal(jumbo.state, 'fading');
+  const next = b.pending.find((a) => a.jumbo);
+  assert.equal(next.jumbo, 3);
+  assert.equal(next.to, 2);
+});
+
+test('2段目のダイスもジャンボにつながる', () => {
+  const b = vs();
+  b.dropJumbo(0, 3);
+  run(b, 2);
+  const j = [...b.dice.values()].find((d) => d.jumbo);
+  const nx = j.x + 2 < 6 ? j.x + 2 : j.x - 1;
+  put(b, nx, j.z, 5);
+  put(b, nx, j.z + 1, 5); put(b, nx, j.z + 1, 3);
+  const u = put(b, nx, j.z, 3);
+  b.settle(u, 0); // ジャンボ+2段目の3が2個 = 3個
+  assert.equal(j.state, 'fading');
+  assert.equal(u.state, 'fading');
+});
+
+test('スナッチ: 隣のフィールドで沈みかけのダイスにつなげると横取り', () => {
+  const b = vs();
+  // プレイヤー1(右上)の境界ぎわで3を3個消す
+  put(b, 6, 0, 3); put(b, 7, 0, 3); const s = put(b, 6, 1, 3);
+  b.settle(s, 1);
+  const before = b.players[0].score;
+  // プレイヤー0が境界ぎわ(5,0)に3をつなげる
+  const d = put(b, 5, 0, 3);
+  b.settle(d, 0);
+  assert.equal(d.state, 'sinking');
+  assert.equal(d.chain, 2);
+  assert.equal(b.players[0].score - before, 3 * 4 * 2);
+  assert.ok(b.events.some((e) => e.type === 'chain' && e.snatch && e.player === 0));
+});
+
+test('スナップショットから同じ盤面が復元できる', () => {
+  const b = vs();
+  put(b, 0, 0, 2); put(b, 0, 0, 5); b.dropJumbo(1, 4);
+  run(b, 2);
+  b.addGhost(3, 3);
+  const c = Board.fromSnapshot(JSON.parse(JSON.stringify(b.snapshot())));
+  for (let z = 0; z < 8; z++) for (let x = 0; x < 12; x++) assert.equal(c.topHeight(x, z), b.topHeight(x, z), `${x},${z}`);
+  assert.equal(c.dice.size, b.dice.size);
+  c.visualUpdate(0.1);
+});
+
+console.log(`\n${passed} tests passed`);

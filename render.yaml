@@ -1,0 +1,10 @@
+# Render のブループリント(New → Blueprint でこのリポジトリを選ぶと、この設定で作られる)
+services:
+  - type: web
+    name: dice-roll-battle
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
