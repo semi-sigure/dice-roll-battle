@@ -1,6 +1,6 @@
 // node tests/cpu.test.js
 import assert from 'node:assert/strict';
-import { Board, Field, vsRegions, VS_W, VS_D } from '../src/shared/field.js';
+import { Board, Field, vsRegions, vsSize } from '../src/shared/field.js';
 import { Cpu, CPU_LEVELS } from '../src/shared/cpu.js';
 
 let passed = 0;
@@ -18,7 +18,7 @@ test('目の前で消せるときは、消す手を選ぶ', () => {
 });
 
 test('先読みしても元の盤面は変わらない', () => {
-  const b = new Board({ seed: 9, width: VS_W * 2, depth: VS_D * 2, regions: vsRegions(4), initialDice: 10 });
+  const b = new Board({ seed: 9, ...vsSize(4), regions: vsRegions(4), initialDice: 10 });
   const before = JSON.stringify(b.snapshot());
   new Cpu('strong').plan(b, 2);
   assert.equal(JSON.stringify(b.snapshot()), before);
@@ -26,7 +26,7 @@ test('先読みしても元の盤面は変わらない', () => {
 
 test('CPUだけで対戦させても止まらずに進み、スコアが入る', () => {
   for (const level of Object.keys(CPU_LEVELS)) {
-    const b = new Board({ seed: 3, width: VS_W * 2, depth: VS_D * 2, regions: vsRegions(4), initialDice: 8 });
+    const b = new Board({ seed: 3, ...vsSize(4), regions: vsRegions(4), initialDice: 8 });
     const cpus = b.players.map(() => new Cpu(level));
     const t0 = Date.now();
     for (let i = 0; i < 30 * 60 && b.players.filter((p) => p.alive).length > 1; i++) {

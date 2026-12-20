@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { Board, vsRegions, VS_W, VS_D } from '../src/shared/field.js';
+import { Board, vsRegions, vsSize } from '../src/shared/field.js';
 import { MEMBERS, memberById } from '../src/shared/members.js';
 import { Cpu, CPU_LEVELS } from '../src/shared/cpu.js';
 
@@ -142,7 +142,7 @@ function startRound() {
   for (const s of room.seats.values()) { s.slot = -1; s.held = null; s.queued = null; s.brain = s.cpu ? new Cpu(s.cpu) : null; }
   order.forEach((id, i) => { room.seats.get(id).slot = i; });
   const n = order.length;
-  room.board = new Board({ seed: (Math.random() * 2 ** 32) >>> 0, width: VS_W * 2, depth: n > 2 ? VS_D * 2 : VS_D, regions: vsRegions(n), initialDice: 8 });
+  room.board = new Board({ seed: (Math.random() * 2 ** 32) >>> 0, ...vsSize(n), regions: vsRegions(n), initialDice: 8 });
   room.phase = 'countdown';
   room.countdown = COUNTDOWN;
   room.tickCount = 0;

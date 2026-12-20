@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Field, Board, DIRS, TIMING, vsRegions } from '../shared/field.js';
+import { Field, Board, DIRS, TIMING, vsRegions, vsSize } from '../shared/field.js';
 import { Input, ACTIONS, DIR_ACTIONS, bindingLabel } from './input.js';
 import { Net } from './net.js';
 import { MEMBERS, memberById, memberImg } from '../shared/members.js';
@@ -382,7 +382,7 @@ function updateCamera(board, snap = false) {
   if (board && board.regions.length > 1) {
     const r = board.regions[me];
     if (r) { fx = (wx(r.x0) + (r.w - 1) / 2) * 0.35; fz = (wz(r.z0) + (r.d - 1) / 2) * 0.35; }
-    dist = board.depth > 4 ? 14.5 : 12;
+    dist = board.depth > 6 ? 14.5 : 12;
   }
   const target = camTargetAngle();
   const k = snap ? 1 : 0.15;
@@ -590,7 +590,7 @@ function startPractice(cfg = practiceCfg) {
     me = ids.indexOf(cfg.self);
     cpus = ids.map((id) => (id === cfg.self ? null : new Cpu(cfg.level)));
     const n = ids.length;
-    setBoard(new Board({ seed: (Math.random() * 2 ** 32) >>> 0, width: 12, depth: n > 2 ? 8 : 4, regions: vsRegions(n), initialDice: 8 }));
+    setBoard(new Board({ seed: (Math.random() * 2 ** 32) >>> 0, ...vsSize(n), regions: vsRegions(n), initialDice: 8 }));
     rosterKey = '';
     $('roster').classList.remove('hidden');
   }

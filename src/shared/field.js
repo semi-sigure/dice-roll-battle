@@ -33,10 +33,28 @@ const ROLL_ONTO = 0.5; // 沈みかけのダイスがこの高さ以下なら上
 const DROP_HEIGHT = 8;
 const GRAVITY = 28;
 
-// 対戦の田の字の配置。時計回り: 左上 → 右上 → 右下 → 左下
-export function vsRegions(n) {
-  const origins = [[0, 0], [VS_W, 0], [VS_W, VS_D], [0, VS_D]];
-  return origins.slice(0, n).map(([x0, z0]) => ({ x0, z0, w: VS_W, d: VS_D }));
+// 対戦の配置: 6×4のフィールドを2マスずつずらした風車の形(真ん中に2×2の穴)。時計回りに A(上)→B(右)→C(下)→D(左)
+//  AAAAAABBBB
+//  AAAAAABBBB
+//  AAAAAABBBB
+//  AAAAAABBBB
+//  DDDD  BBBB
+//  DDDD  BBBB
+//  DDDDCCCCCC
+//  DDDDCCCCCC
+//  DDDDCCCCCC
+//  DDDDCCCCCC
+const PINWHEEL = [
+  { x0: 0, z0: 0, w: VS_W, d: VS_D },
+  { x0: VS_W, z0: 0, w: VS_D, d: VS_W },
+  { x0: VS_D, z0: VS_W, w: VS_W, d: VS_D },
+  { x0: 0, z0: VS_D, w: VS_D, d: VS_W },
+];
+export function vsRegions(n) { return PINWHEEL.slice(0, n).map((r) => ({ ...r })); }
+// 盤面全体の大きさ
+export function vsSize(n) {
+  const rs = vsRegions(n);
+  return { width: Math.max(...rs.map((r) => r.x0 + r.w)), depth: Math.max(...rs.map((r) => r.z0 + r.d)) };
 }
 
 // シード付き乱数
