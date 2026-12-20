@@ -30,7 +30,7 @@
     <div class="label">足元</div>
     <canvas id="footDie" width="64" height="64"></canvas>
   </div>
-  <div class="help">WASD / 矢印: 移動 ・ Q / E: 視点回転 ・ P: ポーズ ・ R: やり直し</div>
+  <div class="help" id="help"></div>
 </div>
 
 <div id="popups"></div>
@@ -47,8 +47,9 @@
       <li>沈むダイスの上に同じ目を乗せておくと<b>予約チェイン</b>(スコア2倍)</li>
       <li>床が全部ダイスで埋まるとゲームオーバー</li>
     </ul>
-    <p class="keys">移動: WASD または 矢印キー(上 = 画面の右上) ・ 視点: Q / E</p>
-    <button id="startBtn">スタート(Enter)</button>
+    <p class="keys">キーボードでもコントローラーでも遊べます。ボタンの割り当ては「設定」で変えられます</p>
+    <p class="keys" id="padStatus"></p>
+    <div class="btns"><button id="startBtn">スタート</button><button class="sub" data-open-settings>設定</button></div>
   </div>
 </div>
 
@@ -61,7 +62,17 @@
 </div>
 
 <div id="pause" class="overlay hidden">
-  <div class="card"><h1>PAUSE</h1><p>P で再開</p></div>
+  <div class="card"><h1>PAUSE</h1><p class="keys">ポーズボタンで再開</p><div class="btns"><button id="resumeBtn">再開</button><button class="sub" data-open-settings>設定</button></div></div>
+</div>
+
+<div id="settings" class="overlay hidden">
+  <div class="card wide">
+    <h1>ボタン設定</h1>
+    <p class="keys">変えたい欄をクリックして、割り当てたいキーやボタンを押してください。Escで取り消し、右クリックで空欄にします。設定はこのブラウザに保存されます</p>
+    <p class="keys" id="padStatus2"></p>
+    <table id="bindTable"></table>
+    <div class="btns"><button class="sub" id="resetBinds">初期設定に戻す</button><button id="closeSettings">閉じる</button></div>
+  </div>
 </div>
 
 <script type="module" src="src/client/main.js"></script>

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Field, SIZE, DIRS } from '../shared/field.js';
+import { Field, SIZE, DIRS, TIMING } from '../shared/field.js';
+import { Input, ACTIONS, bindingLabel } from './input.js';
 
 // ---------- ダイスの面 ----------
 const FACE_COLORS = { 1: '#ffffff', 2: '#ffc4dd', 3: '#fff1a6', 4: '#bff2c6', 5: '#bfe1ff', 6: '#dcc8ff' };
@@ -195,6 +196,91 @@ function updateDice(field, now) {
   }
 }
 
+// ---------- 雷の予兆 ----------
+const warnViews = new Map(); // "x,z" → { group, ring, bolt, light }
+const ringGeo = new THREE.RingGeometry(0.28, 0.46, 32);
+const boltMat = new THREE.MeshBasicMaterial({ color: '#fff7a0', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+const flashes = []; // 着弾の光 { light, t }
+
+function makeBolt() {
+  // ギザギザの稲妻を細い箱の連なりで作る
+  const g = new THREE.Group();
+  let px = 0, pz = 0, py = 9;
+  const pts = [[px, py, pz]];
+  while (py > 0.05) {
+    py = Math.max(0, py - (0.6 + Math.random() * 0.8));
+    px = (Math.random() - 0.5) * 0.5 * (py / 9);
+    pz = (Math.random() - 0.5) * 0.5 * (py / 9);
+    pts.push([px, py, pz]);
+  }
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = new THREE.Vector3(...pts[i]), b = new THREE.Vector3(...pts[i + 1]);
+    const len = a.distanceTo(b);
+    for (const [w, op] of [[0.05, 1], [0.16, 0.35]]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, len, w), boltMat.clone());
+      m.material.opacity = op;
+      m.position.copy(a).add(b).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      g.add(m);
+    }
+  }
+  return g;
+}
+
+function disposeGroup(g) { g.traverse((o) => { if (o.geometry && o.geometry !== ringGeo) o.geometry.dispose(); if (o.material) o.material.dispose(); }); }
+
+function updateWarnings(field, now) {
+  const alive = new Set();
+  for (const w of field.warnings) {
+    const key = `${w.x},${w.z}`;
+    alive.add(key);
+    let v = warnViews.get(key);
+    if (!v) {
+      const group = new THREE.Group();
+      group.position.set(wx(w.x), 0.02, wz(w.z));
+      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#ffeb6b', transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2;
+      group.add(ring);
+      scene.add(group);
+      v = { group, ring, bolt: null, boltAge: 0 };
+      warnViews.set(key, v);
+    }
+    const k = 1 - w.t / TIMING.warn; // 0→1
+    // 予兆の輪: だんだん速く点滅しながら縮む
+    v.ring.material.opacity = 0.35 + 0.55 * Math.abs(Math.sin(now * (6 + k * 18)));
+    v.ring.scale.setScalar(1.25 - 0.35 * k);
+    // 小さな稲妻がときどき走り、最後は太く光り続ける
+    const flicker = k > 0.75 || Math.sin(now * 23 + w.x * 3) > 0.82;
+    if (flicker) {
+      if (!v.bolt || now - v.boltAge > 0.07) {
+        if (v.bolt) { v.group.remove(v.bolt); disposeGroup(v.bolt); }
+        v.bolt = makeBolt();
+        v.bolt.scale.setScalar(k > 0.75 ? 1 : 0.6);
+        v.boltAge = now;
+        v.group.add(v.bolt);
+      }
+    } else if (v.bolt) { v.group.remove(v.bolt); disposeGroup(v.bolt); v.bolt = null; }
+  }
+  for (const [key, v] of warnViews) {
+    if (alive.has(key)) continue;
+    scene.remove(v.group); disposeGroup(v.group); v.ring.material.dispose();
+    warnViews.delete(key);
+  }
+  for (let i = flashes.length - 1; i >= 0; i--) {
+    const f = flashes[i];
+    f.t -= 1 / 60;
+    f.light.intensity = Math.max(0, f.t) * 40;
+    if (f.t <= 0) { scene.remove(f.light); flashes.splice(i, 1); }
+  }
+}
+
+function strikeFlash(x, z) {
+  const light = new THREE.PointLight('#fff3a0', 30, 4);
+  light.position.set(wx(x), 1.2, wz(z));
+  scene.add(light);
+  flashes.push({ light, t: 0.6 });
+}
+
 let facing = 0;
 function updatePlayer(field) {
   const p = field.player;
@@ -298,6 +384,8 @@ function handleEvents(field) {
       popup(`HAPPY ONE!  ×${e.count}`, 'happy');
     } else if (e.type === 'reserve') {
       popup('予約チェイン!', 'small');
+    } else if (e.type === 'strike') {
+      strikeFlash(e.x, e.z);
     } else if (e.type === 'gameover') {
       showGameOver(field);
     }
@@ -315,33 +403,76 @@ function showGameOver(field) {
 }
 
 // ---------- 入力 ----------
-const KEYMAP = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
-const held = [];
+const input = new Input();
 let state = 'title';
 let field = null;
 let paused = false;
+let settingsOpen = false;
 
-window.addEventListener('keydown', (e) => {
-  if (state === 'title' && (e.code === 'Enter' || e.code === 'Space')) { start(); return; }
-  if (e.code === 'KeyR' && state !== 'title') { start(); return; }
-  if (e.code === 'KeyP' && state === 'play') { paused = !paused; $('pause').classList.toggle('hidden', !paused); return; }
-  if (e.code === 'KeyQ') camIndex--;
-  if (e.code === 'KeyE') camIndex++;
-  const k = KEYMAP[e.code];
-  if (k) {
-    e.preventDefault();
-    const i = held.indexOf(k);
-    if (i >= 0) held.splice(i, 1);
-    held.push(k);
+function setPaused(v) { paused = v; $('pause').classList.toggle('hidden', !paused); }
+
+function handleActions() {
+  for (const a of input.takeEdges()) {
+    if (settingsOpen) continue;
+    if (a === 'confirm') {
+      if (state === 'title' || field?.gameOver) start();
+      else if (paused) setPaused(false);
+    } else if (a === 'restart' && state === 'play') start();
+    else if (a === 'pause' && state === 'play' && !field.gameOver) setPaused(!paused);
+    else if (a === 'camL') camIndex--;
+    else if (a === 'camR') camIndex++;
   }
-});
-window.addEventListener('keyup', (e) => {
-  const k = KEYMAP[e.code];
-  if (k) { const i = held.indexOf(k); if (i >= 0) held.splice(i, 1); }
-});
-window.addEventListener('blur', () => { held.length = 0; });
+}
+
+function updateHelp() {
+  const k = (a) => input.bindings.key[a].filter(Boolean).map((c) => bindingLabel('key', c)).join('/') || '—';
+  $('help').textContent = `移動 ${k('up')} ${k('left')} ${k('down')} ${k('right')} ・ 視点 ${k('camL')} ${k('camR')} ・ ポーズ ${k('pause')} ・ やり直し ${k('restart')}`;
+}
+
+// ボタン設定画面
+function renderBindTable() {
+  const t = $('bindTable');
+  t.innerHTML = '<tr><th>操作</th><th colspan="2">キーボード</th><th colspan="2">コントローラー</th></tr>';
+  for (const [a, label] of ACTIONS) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${label}</td>`;
+    for (const dev of ['key', 'pad']) for (const slot of [0, 1]) {
+      const td = document.createElement('td');
+      const b = document.createElement('button');
+      const code = input.bindings[dev][a][slot];
+      b.className = 'slot' + (code ? '' : ' empty');
+      b.textContent = bindingLabel(dev, code);
+      b.addEventListener('click', () => {
+        if (input.capture) input.cancelCapture();
+        b.className = 'slot capturing';
+        b.textContent = dev === 'key' ? 'キーを押す…' : 'ボタンを押す…';
+        input.startCapture(dev, a, slot, () => { renderBindTable(); updateHelp(); });
+      });
+      b.addEventListener('contextmenu', (e) => { e.preventDefault(); input.clearSlot(dev, a, slot); renderBindTable(); updateHelp(); });
+      td.appendChild(b);
+      tr.appendChild(td);
+    }
+    t.appendChild(tr);
+  }
+}
+function openSettings() { settingsOpen = true; renderBindTable(); $('settings').classList.remove('hidden'); }
+function closeSettings() { if (input.capture) input.cancelCapture(); settingsOpen = false; $('settings').classList.add('hidden'); }
+document.querySelectorAll('[data-open-settings]').forEach((b) => b.addEventListener('click', openSettings));
+$('closeSettings').addEventListener('click', closeSettings);
+$('resetBinds').addEventListener('click', () => { input.resetDefaults(); renderBindTable(); updateHelp(); });
 $('startBtn').addEventListener('click', () => start());
 $('retryBtn').addEventListener('click', () => start());
+$('resumeBtn').addEventListener('click', () => setPaused(false));
+updateHelp();
+
+let lastPadName = null;
+function updatePadStatus() {
+  if (input.padName === lastPadName) return;
+  lastPadName = input.padName;
+  const txt = input.padName ? `🎮 コントローラー接続中: ${input.padName.replace(/\s*\(.*\)\s*$/, '')}` : '🎮 コントローラーは、つないでからボタンを1回押すと認識されます';
+  $('padStatus').textContent = txt;
+  $('padStatus2').textContent = txt;
+}
 
 function start() {
   for (const v of dieViews.values()) scene.remove(v.mesh);
@@ -354,6 +485,8 @@ function start() {
   $('gameover').classList.add('hidden');
   $('pause').classList.add('hidden');
   $('popups').innerHTML = '';
+  for (const [k, v] of warnViews) { scene.remove(v.group); disposeGroup(v.group); }
+  warnViews.clear();
 }
 
 // ---------- ループ ----------
@@ -367,13 +500,18 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 function step(dt, nowSec) {
-  if (field && state === 'play' && !paused && !field.gameOver) {
-    if (held.length && field.canAct()) field.move(screenToDir(held[held.length - 1]));
+  input.poll(nowSec);
+  handleActions();
+  updatePadStatus();
+  if (field && state === 'play' && !paused && !settingsOpen && !field.gameOver) {
+    const dir = input.heldDir();
+    if (dir && field.canAct()) field.move(screenToDir(dir));
     field.update(dt);
     handleEvents(field);
   }
   if (field) {
     updateDice(field, nowSec);
+    updateWarnings(field, nowSec);
     updatePlayer(field);
     updateHud(field);
   }

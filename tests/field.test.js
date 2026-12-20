@@ -195,4 +195,28 @@ test('同じシードなら同じ盤面になる', () => {
   assert.equal(sig(a), sig(b));
 });
 
+test('せり上がりの前に雷の予兆が出て、そのあとダイスが出る', () => {
+  const f = new Field({ seed: 3, initialDice: 0 });
+  f.spawnTimer = 0;
+  f.update(0.01);
+  assert.equal(f.warnings.length, 1);
+  assert.equal(f.dice.size, 0);
+  const w = { ...f.warnings[0] };
+  f.spawnTimer = 999; f.spawnInterval = () => 999;
+  run(f, TIMING.warn + 0.05);
+  assert.equal(f.dice.size, 1);
+  const d = [...f.dice.values()][0];
+  assert.equal(d.x, w.x); assert.equal(d.z, w.z); assert.equal(d.state, 'rising');
+});
+
+test('予兆のマスにダイスを押し込むと、せり上がりは取りやめ', () => {
+  const f = emptyField();
+  f.warnings.push({ x: 2, z: 0, t: TIMING.warn });
+  put(f, 1, 0, 5);
+  f.player.x = 0; f.player.z = 0;
+  assert.ok(f.move('E'));
+  run(f, TIMING.warn + 0.05);
+  assert.equal(f.dice.size, 1);
+});
+
 console.log(`\n${passed} tests passed`);

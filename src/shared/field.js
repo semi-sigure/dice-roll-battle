@@ -14,7 +14,8 @@ export const TIMING = {
   walk: 0.16,
   roll: 0.22,
   push: 0.26,
-  rise: 1.4,
+  rise: 2.2, // せり上がりにかかる秒数
+  warn: 1.3, // 雷の予兆からせり上がり開始までの秒数
   sink: 6.0, // 1段目で消えたダイスが沈みきるまでの秒数
   fade: 0.6, // 2段目で消えたダイスが消えるまでの秒数
 };
@@ -69,6 +70,7 @@ export class Field {
     this.chainScore = 0; // 今続いている一連のチェインのスコア
     this.bestChainScore = 0; // MCS
     this.spawnTimer = 0;
+    this.warnings = []; // せり上がり予定のマス {x, z, t}
     this.gameOver = false;
     this.events = [];
 
@@ -122,7 +124,7 @@ export class Field {
     const empty = [];
     for (let z = 0; z < SIZE; z++)
       for (let x = 0; x < SIZE; x++)
-        if (this.stack(x, z).length === 0 && !(x === this.player.x && z === this.player.z)) empty.push({ x, z });
+        if (this.stack(x, z).length === 0 && !(x === this.player.x && z === this.player.z) && !this.warnings.some((w) => w.x === x && w.z === z)) empty.push({ x, z });
     if (empty.length === 0) return null;
     return empty[Math.floor(this.rng() * empty.length)];
   }
@@ -248,12 +250,26 @@ export class Field {
     for (const d of this.dice.values()) if (d.state === 'sinking') { anySinking = true; break; }
     if (!anySinking) this.chainScore = 0;
 
-    // せり上がり
+    // せり上がり: まず雷で予兆を出し、TIMING.warn 秒後にダイスが出てくる
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnTimer = this.spawnInterval();
       const c = this.randomEmptyCell();
-      if (c) this.addDie(c.x, c.z, 'rising', 0);
+      if (c) {
+        this.warnings.push({ x: c.x, z: c.z, t: TIMING.warn });
+        this.events.push({ type: 'warn', x: c.x, z: c.z });
+      }
+    }
+    for (let i = this.warnings.length - 1; i >= 0; i--) {
+      const w = this.warnings[i];
+      w.t -= dt;
+      if (w.t > 0) continue;
+      this.warnings.splice(i, 1);
+      // 予兆のあいだにダイスが置かれたら取りやめ
+      if (this.stack(w.x, w.z).length === 0) {
+        this.addDie(w.x, w.z, 'rising', 0);
+        this.events.push({ type: 'strike', x: w.x, z: w.z });
+      }
     }
 
     // 1段目が全部埋まったらゲームオーバー

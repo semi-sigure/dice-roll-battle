@@ -30,3 +30,18 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #14122b; f
 button { pointer-events: auto; font: inherit; font-size: 18px; font-weight: 700; color: #221d4d; background: #ffeb6b; border: none; border-radius: 999px; padding: 12px 34px; cursor: pointer; }
 button:hover { background: #fff3a8; }
 #result { font-size: 18px; line-height: 1.9; margin: 12px 0 20px; font-variant-numeric: tabular-nums; }
+
+.btns { display: flex; gap: 12px; justify-content: center; align-items: center; }
+.btns button { white-space: nowrap; }
+button.sub { background: #4a3f99; color: #fff; }
+button.sub:hover { background: #5d51b8; }
+.card.wide { max-width: 760px; }
+#bindTable { width: 100%; border-collapse: collapse; margin: 8px 0 20px; font-size: 14px; }
+#bindTable th { color: #b9b2ff; font-weight: 600; padding: 6px; font-size: 12px; letter-spacing: 0.08em; }
+#bindTable td { padding: 4px 6px; border-top: 1px solid rgba(255,255,255,0.08); }
+#bindTable td:first-child { text-align: left; }
+.slot { pointer-events: auto; width: 100%; font-size: 13px; padding: 6px 8px; border-radius: 8px; background: #2f2866; color: #fff; font-weight: 600; }
+.slot:hover { background: #3d3480; }
+.slot.empty { color: rgba(255,255,255,0.35); }
+.slot.capturing { background: #ffeb6b; color: #221d4d; animation: blink 0.8s infinite; }
+@keyframes blink { 50% { opacity: 0.6; } }
