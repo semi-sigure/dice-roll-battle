@@ -5,12 +5,14 @@ import { Board, vsRegions, vsSize, TIMING, ATTACK, rollOrientation } from '../sr
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log('ok -', name); }
 
+// ルールのテストは、座標がわかりやすい田の字(6×4を4つ)で行う。実際の配置(風車)は別のテストで確かめる
+const GRID = [{ x0: 0, z0: 0, w: 6, d: 4 }, { x0: 6, z0: 0, w: 6, d: 4 }, { x0: 6, z0: 4, w: 6, d: 4 }, { x0: 0, z0: 4, w: 6, d: 4 }];
 function vs(n = 4) {
-  const b = new Board({ seed: 5, ...vsSize(n), regions: vsRegions(n), initialDice: 0 });
+  const b = new Board({ seed: 5, width: 12, depth: n > 2 ? 8 : 4, regions: GRID.slice(0, n), initialDice: 0 });
   for (const r of b.regions) r.spawnTimer = 9999;
   b.spawnInterval = () => 9999;
   // テストの邪魔にならないよう、各プレイヤーを外側の角に置く
-  [[0, 3], [9, 5], [9, 9], [0, 9]].slice(0, n).forEach(([x, z], i) => { b.players[i].x = x; b.players[i].z = z; });
+  [[0, 3], [11, 3], [11, 7], [0, 7]].slice(0, n).forEach(([x, z], i) => { b.players[i].x = x; b.players[i].z = z; });
   return b;
 }
 function put(b, x, z, t, state = 'idle') {
@@ -23,16 +25,19 @@ function put(b, x, z, t, state = 'idle') {
 function run(b, sec) { for (let i = 0; i < Math.round(sec * 60); i++) b.update(1 / 60); }
 function place(b, pi, x, z) { b.players[pi].x = x; b.players[pi].z = z; }
 
-test('風車の配置: 6×4が4つ、2マスずつずれて真ん中に2×2の穴', () => {
+test('風車の配置: 穴がなく、どのフィールドも2マス外にはみ出し、ほかの2つと接する', () => {
   const r = vsRegions(4);
-  assert.deepEqual(r.map((q) => [q.x0, q.z0, q.w, q.d]), [[0, 0, 6, 4], [6, 0, 4, 6], [4, 6, 6, 4], [0, 4, 4, 6]]);
-  assert.deepEqual(vsSize(4), { width: 10, depth: 10 });
-  const b = vs(4);
-  for (const [x, z] of [[4, 4], [5, 4], [4, 5], [5, 5]]) assert.equal(b.inBounds(x, z), false); // 真ん中の穴
-  // どのフィールドも、ほかの2つと接している
+  assert.deepEqual(vsSize(4), { width: 12, depth: 12 });
+  const b = new Board({ seed: 1, ...vsSize(4), regions: r, initialDice: 0 });
+  // 真ん中の2×2(5〜6)は全部どこかのフィールド
+  for (const [x, z] of [[5, 5], [6, 5], [5, 6], [6, 6]]) assert.ok(b.inBounds(x, z));
+  // 重なりがない
+  let cells = 0;
+  for (let z = 0; z < 12; z++) for (let x = 0; x < 12; x++) if (b.inBounds(x, z)) cells++;
+  assert.equal(cells, 4 * 24);
   const touches = (i) => {
     const set = new Set();
-    for (let z = 0; z < 10; z++) for (let x = 0; x < 10; x++) {
+    for (let z = 0; z < 12; z++) for (let x = 0; x < 12; x++) {
       if (!b.inBounds(x, z) || b.region(x, z) !== i) continue;
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const nx = x + dx, nz = z + dz;
@@ -45,7 +50,9 @@ test('風車の配置: 6×4が4つ、2マスずつずれて真ん中に2×2の�
   assert.deepEqual(touches(1), [0, 2]);
   assert.deepEqual(touches(2), [1, 3]);
   assert.deepEqual(touches(3), [0, 2]);
-  assert.equal(vs(2).inBounds(2, 6), false); // 2人なら A と B だけ
+  // 2人・3人は左上に寄せる
+  assert.deepEqual(vsSize(2), { width: 6, depth: 10 });
+  assert.deepEqual(vsSize(3), { width: 12, depth: 10 });
 });
 
 test('自分のフィールドの外には歩いて出られない', () => {
@@ -137,7 +144,7 @@ test('降ってきたダイスが自分の上に落ちると、その上に押�
   place(b, 1, 7, 1);
   b.pending.push({ to: 1, delay: 0 });
   // 着地先を固定するため、ほかのマスを2段で埋める
-  for (let z = 0; z < 6; z++) for (let x = 6; x < 10; x++) if (!(x === 7 && z === 1)) { put(b, x, z, 6); put(b, x, z, 6); }
+  for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) if (!(x === 7 && z === 1)) { put(b, x, z, 6); put(b, x, z, 6); }
   run(b, 2);
   assert.equal(b.stack(7, 1).length, 1);
   assert.equal(b.topHeight(7, 1), 1);
@@ -145,7 +152,7 @@ test('降ってきたダイスが自分の上に落ちると、その上に押�
 
 test('2段目まで埋まると脱落', () => {
   const b = vs();
-  for (let z = 0; z < 6; z++) for (let x = 6; x < 10; x++) { put(b, x, z, 6); put(b, x, z, 6); }
+  for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) { put(b, x, z, 6); put(b, x, z, 6); }
   b.update(0.01);
   assert.equal(b.players[1].alive, false);
   assert.ok(b.events.some((e) => e.type === 'out' && e.player === 1));
@@ -269,7 +276,7 @@ test('スナップショットから同じ盤面が復元できる', () => {
   run(b, 2);
   b.addGhost(3, 3);
   const c = Board.fromSnapshot(JSON.parse(JSON.stringify(b.snapshot())));
-  for (let z = 0; z < 10; z++) for (let x = 0; x < 10; x++) assert.equal(c.topHeight(x, z), b.topHeight(x, z), `${x},${z}`);
+  for (let z = 0; z < 8; z++) for (let x = 0; x < 12; x++) assert.equal(c.topHeight(x, z), b.topHeight(x, z), `${x},${z}`);
   assert.equal(c.dice.size, b.dice.size);
   c.visualUpdate(0.1);
 });

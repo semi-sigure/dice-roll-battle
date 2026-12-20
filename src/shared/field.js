@@ -33,24 +33,32 @@ const ROLL_ONTO = 0.5; // 沈みかけのダイスがこの高さ以下なら上
 const DROP_HEIGHT = 8;
 const GRAVITY = 28;
 
-// 対戦の配置: 6×4のフィールドを2マスずつずらした風車の形(真ん中に2×2の穴)。時計回りに A(上)→B(右)→C(下)→D(左)
-//  AAAAAABBBB
-//  AAAAAABBBB
-//  AAAAAABBBB
-//  AAAAAABBBB
-//  DDDD  BBBB
-//  DDDD  BBBB
-//  DDDDCCCCCC
-//  DDDDCCCCCC
-//  DDDDCCCCCC
-//  DDDDCCCCCC
+// 対戦の配置: 6×4のフィールドを真ん中で接するように回して並べ、それぞれ2マス外にはみ出す風車の形(穴なし)
+// 時計回りに A(右上)→B(右下)→C(左下)→D(左上)
+//    DDDD
+//    DDDD
+//    DDDDAAAAAA
+//    DDDDAAAAAA
+//    DDDDAAAAAA
+//    DDDDAAAAAA
+//  CCCCCCBBBB
+//  CCCCCCBBBB
+//  CCCCCCBBBB
+//  CCCCCCBBBB
+//        BBBB
+//        BBBB
 const PINWHEEL = [
-  { x0: 0, z0: 0, w: VS_W, d: VS_D },
-  { x0: VS_W, z0: 0, w: VS_D, d: VS_W },
-  { x0: VS_D, z0: VS_W, w: VS_W, d: VS_D },
-  { x0: 0, z0: VS_D, w: VS_D, d: VS_W },
+  { x0: 6, z0: 2, w: VS_W, d: VS_D },
+  { x0: 6, z0: 6, w: VS_D, d: VS_W },
+  { x0: 0, z0: 6, w: VS_W, d: VS_D },
+  { x0: 2, z0: 0, w: VS_D, d: VS_W },
 ];
-export function vsRegions(n) { return PINWHEEL.slice(0, n).map((r) => ({ ...r })); }
+// 人数分を取り出し、左上に寄せる(2〜3人のときに余白が出ないように)
+export function vsRegions(n) {
+  const rs = PINWHEEL.slice(0, n);
+  const mx = Math.min(...rs.map((r) => r.x0)), mz = Math.min(...rs.map((r) => r.z0));
+  return rs.map((r) => ({ ...r, x0: r.x0 - mx, z0: r.z0 - mz }));
+}
 // 盤面全体の大きさ
 export function vsSize(n) {
   const rs = vsRegions(n);
