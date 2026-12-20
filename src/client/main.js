@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Field, SIZE, DIRS, TIMING } from '../shared/field.js';
-import { Input, ACTIONS, bindingLabel } from './input.js';
+import { Input, ACTIONS, DIR_ACTIONS, bindingLabel } from './input.js';
 
 // ---------- ダイスの面 ----------
 const FACE_COLORS = { 1: '#ffffff', 2: '#ffc4dd', 3: '#fff1a6', 4: '#bff2c6', 5: '#bfe1ff', 6: '#dcc8ff' };
@@ -38,13 +38,19 @@ for (let v = 1; v <= 6; v++) {
   tex.anisotropy = 4;
   faceMaterials[v] = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45, metalness: 0.0 });
 }
+const ghostMaterials = {};
+for (let v = 1; v <= 6; v++) {
+  ghostMaterials[v] = faceMaterials[v].clone();
+  Object.assign(ghostMaterials[v], { transparent: true, opacity: 0.32, depthWrite: false, emissive: new THREE.Color('#7fe8ff'), emissiveIntensity: 0.25 });
+}
 const matCache = new Map();
-function materialsFor(o) {
-  const key = `${o.t}${o.n}${o.e}`;
+function materialsFor(o, ghost = false) {
+  const key = `${o.t}${o.n}${o.e}${ghost ? 'g' : ''}`;
   let m = matCache.get(key);
   if (!m) {
+    const F = ghost ? ghostMaterials : faceMaterials;
     // BoxGeometry の面の順: +x, -x, +y, -y, +z, -z
-    m = [faceMaterials[o.e], faceMaterials[7 - o.e], faceMaterials[o.t], faceMaterials[7 - o.t], faceMaterials[7 - o.n], faceMaterials[o.n]];
+    m = [F[o.e], F[7 - o.e], F[o.t], F[7 - o.t], F[7 - o.n], F[o.n]];
     matCache.set(key, m);
   }
   return m;
@@ -177,7 +183,9 @@ function updateDice(field, now) {
       m.quaternion.identity();
       m.position.set(wx(f.x + (d.x - f.x) * t), 0.5, wz(f.z + (d.z - f.z) * t));
     } else {
-      m.material = materialsFor(d);
+      const ghost = d.state === 'ghost';
+      m.material = materialsFor(d, ghost);
+      m.castShadow = !ghost;
       m.quaternion.identity();
       m.position.set(wx(d.x), baseY + d.h - 0.5, wz(d.z));
       if (d.state === 'fading') m.scale.setScalar(Math.max(0.01, d.fade));
@@ -384,6 +392,8 @@ function handleEvents(field) {
       popup(`HAPPY ONE!  ×${e.count}`, 'happy');
     } else if (e.type === 'reserve') {
       popup('予約チェイン!', 'small');
+    } else if (e.type === 'cancel') {
+      popup('出現中止!', 'small');
     } else if (e.type === 'strike') {
       strikeFlash(e.x, e.z);
     } else if (e.type === 'gameover') {
@@ -409,14 +419,61 @@ let field = null;
 let paused = false;
 let settingsOpen = false;
 
-function setPaused(v) { paused = v; $('pause').classList.toggle('hidden', !paused); }
+function setPaused(v) { paused = v; $('pause').classList.toggle('hidden', !paused); setFocus(null); }
+
+// ---------- メニューのフォーカス移動(コントローラー・キーボード) ----------
+function activeOverlay() {
+  for (const id of ['settings', 'pause', 'gameover', 'title']) {
+    const el = $(id);
+    if (!el.classList.contains('hidden')) return el;
+  }
+  return null;
+}
+let focused = null;
+function setFocus(btn) {
+  if (focused) focused.classList.remove('pad-focus');
+  focused = btn;
+  if (btn) { btn.classList.add('pad-focus'); btn.focus({ preventScroll: true }); btn.scrollIntoView({ block: 'nearest' }); }
+}
+function buttonsIn(ov) { return [...ov.querySelectorAll('button')].filter((b) => b.offsetParent !== null); }
+function ensureFocus(ov) {
+  if (focused && ov.contains(focused) && document.contains(focused)) return;
+  setFocus(buttonsIn(ov)[0] ?? null);
+}
+function moveFocus(ov, dir) {
+  ensureFocus(ov);
+  if (!focused) return;
+  const r0 = focused.getBoundingClientRect();
+  const c0 = { x: r0.left + r0.width / 2, y: r0.top + r0.height / 2 };
+  const v = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[dir];
+  let best = null, bestScore = Infinity;
+  for (const b of buttonsIn(ov)) {
+    if (b === focused) continue;
+    const r = b.getBoundingClientRect();
+    const dx = r.left + r.width / 2 - c0.x, dy = r.top + r.height / 2 - c0.y;
+    const along = dx * v[0] + dy * v[1];
+    if (along <= 4) continue;
+    const across = Math.abs(dx * v[1] - dy * v[0]);
+    const score = along + across * 2.5;
+    if (score < bestScore) { bestScore = score; best = b; }
+  }
+  if (best) setFocus(best);
+}
 
 function handleActions() {
   for (const a of input.takeEdges()) {
-    if (settingsOpen) continue;
+    const ov = activeOverlay();
+    if (ov) {
+      ensureFocus(ov);
+      if (DIR_ACTIONS.includes(a)) moveFocus(ov, a);
+      else if (a === 'confirm') focused?.click();
+      else if (a === 'back') { if (settingsOpen) closeSettings(); else if (paused) setPaused(false); }
+      else if (a === 'pause' && paused && !settingsOpen) setPaused(false);
+      continue;
+    }
+    if (DIR_ACTIONS.includes(a)) continue;
     if (a === 'confirm') {
-      if (state === 'title' || field?.gameOver) start();
-      else if (paused) setPaused(false);
+      // オーバーレイが出ていないときの決定は何もしない
     } else if (a === 'restart' && state === 'play') start();
     else if (a === 'pause' && state === 'play' && !field.gameOver) setPaused(!paused);
     else if (a === 'camL') camIndex--;
@@ -441,12 +498,13 @@ function renderBindTable() {
       const b = document.createElement('button');
       const code = input.bindings[dev][a][slot];
       b.className = 'slot' + (code ? '' : ' empty');
+      b.dataset.slot = `${dev}.${a}.${slot}`;
       b.textContent = bindingLabel(dev, code);
       b.addEventListener('click', () => {
         if (input.capture) input.cancelCapture();
         b.className = 'slot capturing';
         b.textContent = dev === 'key' ? 'キーを押す…' : 'ボタンを押す…';
-        input.startCapture(dev, a, slot, () => { renderBindTable(); updateHelp(); });
+        input.startCapture(dev, a, slot, () => { refocusAfter(() => renderBindTable(), b.dataset.slot); updateHelp(); });
       });
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); input.clearSlot(dev, a, slot); renderBindTable(); updateHelp(); });
       td.appendChild(b);
@@ -455,11 +513,29 @@ function renderBindTable() {
     t.appendChild(tr);
   }
 }
-function openSettings() { settingsOpen = true; renderBindTable(); $('settings').classList.remove('hidden'); }
-function closeSettings() { if (input.capture) input.cancelCapture(); settingsOpen = false; $('settings').classList.add('hidden'); }
+function refocusAfter(fn, slotKey) {
+  fn();
+  const b = slotKey && $('bindTable').querySelector(`[data-slot="${slotKey}"]`);
+  if (b) setFocus(b);
+}
+let focusBeforeSettings = null;
+function openSettings() {
+  focusBeforeSettings = focused;
+  settingsOpen = true;
+  renderBindTable();
+  $('settings').classList.remove('hidden');
+  setFocus(null);
+  ensureFocus($('settings'));
+}
+function closeSettings() {
+  if (input.capture) input.cancelCapture();
+  settingsOpen = false;
+  $('settings').classList.add('hidden');
+  setFocus(focusBeforeSettings && document.contains(focusBeforeSettings) ? focusBeforeSettings : null);
+}
 document.querySelectorAll('[data-open-settings]').forEach((b) => b.addEventListener('click', openSettings));
 $('closeSettings').addEventListener('click', closeSettings);
-$('resetBinds').addEventListener('click', () => { input.resetDefaults(); renderBindTable(); updateHelp(); });
+$('resetBinds').addEventListener('click', () => { input.resetDefaults(); renderBindTable(); updateHelp(); setFocus($('resetBinds')); });
 $('startBtn').addEventListener('click', () => start());
 $('retryBtn').addEventListener('click', () => start());
 $('resumeBtn').addEventListener('click', () => setPaused(false));
@@ -485,6 +561,8 @@ function start() {
   $('gameover').classList.add('hidden');
   $('pause').classList.add('hidden');
   $('popups').innerHTML = '';
+  setFocus(null);
+  document.activeElement?.blur?.();
   for (const [k, v] of warnViews) { scene.remove(v.group); disposeGroup(v.group); }
   warnViews.clear();
 }

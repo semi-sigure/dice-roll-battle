@@ -45,3 +45,8 @@ button.sub:hover { background: #5d51b8; }
 .slot.empty { color: rgba(255,255,255,0.35); }
 .slot.capturing { background: #ffeb6b; color: #221d4d; animation: blink 0.8s infinite; }
 @keyframes blink { 50% { opacity: 0.6; } }
+
+button.pad-focus { outline: 3px solid #6bf3ff; outline-offset: 3px; box-shadow: 0 0 16px rgba(107, 243, 255, 0.7); }
+.slot.pad-focus { outline-offset: 1px; }
+button:focus:not(.pad-focus) { outline: none; }
+#settings .card { max-height: 94vh; overflow-y: auto; }

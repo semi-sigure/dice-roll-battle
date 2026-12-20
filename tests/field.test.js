@@ -206,7 +206,45 @@ test('せり上がりの前に雷の予兆が出て、そのあとダイスが�
   run(f, TIMING.warn + 0.05);
   assert.equal(f.dice.size, 1);
   const d = [...f.dice.values()][0];
-  assert.equal(d.x, w.x); assert.equal(d.z, w.z); assert.equal(d.state, 'rising');
+  assert.equal(d.x, w.x); assert.equal(d.z, w.z); assert.equal(d.state, 'ghost');
+  assert.equal(f.stack(d.x, d.z).length, 0); // 透明なあいだはマスに入っていない
+  run(f, TIMING.rise * TIMING.ghost + 0.05);
+  assert.equal(d.state, 'rising');
+  assert.equal(f.stack(d.x, d.z).length, 1);
+  run(f, TIMING.rise);
+  assert.equal(d.state, 'idle');
+});
+
+test('透明なせり上がりの上は歩いて通れる', () => {
+  const f = emptyField();
+  const g = f.addGhost(1, 0);
+  g.h = 0.2;
+  f.player.x = 0; f.player.z = 0;
+  assert.ok(f.move('E'));
+  assert.equal(f.player.x, 1);
+  assert.ok(f.topHeight(1, 0) < 0.01);
+});
+
+test('透明なせり上がりの上にダイスを転がして乗せると出現中止', () => {
+  const f = emptyField();
+  const g = f.addGhost(1, 0);
+  g.h = 0.2;
+  put(f, 2, 0, 3);
+  f.player.x = 2; f.player.z = 0;
+  assert.ok(f.move('W'));
+  run(f, 0.05);
+  assert.ok(!f.dice.has(g.id));
+  assert.equal(f.dice.size, 1);
+});
+
+test('実体化したときにプレイヤーが立っていると持ち上がる', () => {
+  const f = emptyField();
+  const g = f.addGhost(1, 0);
+  g.h = 0.45;
+  f.player.x = 1; f.player.z = 0;
+  run(f, TIMING.rise);
+  assert.equal(g.state, 'idle');
+  assert.equal(f.topHeight(1, 0), 1);
 });
 
 test('予兆のマスにダイスを押し込むと、せり上がりは取りやめ', () => {

@@ -10,6 +10,7 @@ export const ACTIONS = [
   ['confirm', '決定・スタート'],
   ['pause', 'ポーズ'],
   ['restart', 'やり直し'],
+  ['back', '戻る・閉じる(メニュー)'],
 ];
 const DIR_ACTIONS = ['up', 'down', 'left', 'right'];
 
@@ -18,15 +19,18 @@ export const DEFAULT_BINDINGS = {
   key: {
     up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
     camL: ['KeyQ', null], camR: ['KeyE', null], confirm: ['Enter', 'Space'], pause: ['KeyP', null], restart: ['KeyR', null],
+    back: ['Escape', 'Backspace'],
   },
   // b = ボタン番号、a = スティックの軸(標準配置のコントローラー)
   pad: {
     up: ['b12', 'a1-'], down: ['b13', 'a1+'], left: ['b14', 'a0-'], right: ['b15', 'a0+'],
     camL: ['b4', null], camR: ['b5', null], confirm: ['b1', 'b0'], pause: ['b9', null], restart: ['b8', null],
+    back: ['b3', null],
   },
 };
 
 const STORAGE_KEY = 'dice-roll-battle.bindings.v1';
+export { DIR_ACTIONS };
 const AXIS_ON = 0.5;
 
 const KEY_NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'スペース', Enter: 'Enter', Escape: 'Esc', ShiftLeft: '左Shift', ShiftRight: '右Shift', ControlLeft: '左Ctrl', ControlRight: '右Ctrl', Tab: 'Tab', Backspace: 'BS' };
@@ -104,9 +108,12 @@ export class Input {
     }
     const acts = this.actionsFor('key', e.code);
     if (acts.length) e.preventDefault();
-    if (e.repeat) return;
+    if (e.repeat) {
+      for (const a of acts) if (DIR_ACTIONS.includes(a)) this.edges.push(a);
+      return;
+    }
     this.keysDown.add(e.code);
-    for (const a of acts) if (!DIR_ACTIONS.includes(a)) this.edges.push(a);
+    for (const a of acts) this.edges.push(a);
   }
 
   actionsFor(device, code) {
@@ -132,7 +139,7 @@ export class Input {
             if (this.capture.device === 'pad') this.finishCapture(code);
             continue;
           }
-          for (const a of this.actionsFor('pad', code)) if (!DIR_ACTIONS.includes(a)) this.edges.push(a);
+          for (const a of this.actionsFor('pad', code)) this.edges.push(a);
         }
       }
       this.padPrev.set(pad.index, active);

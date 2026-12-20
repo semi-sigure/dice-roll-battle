@@ -16,6 +16,7 @@ export const TIMING = {
   push: 0.26,
   rise: 2.2, // せり上がりにかかる秒数
   warn: 1.3, // 雷の予兆からせり上がり開始までの秒数
+  ghost: 0.5, // せり上がりのうち、透明(すり抜け・上に置ける)な割合
   sink: 6.0, // 1段目で消えたダイスが沈みきるまでの秒数
   fade: 0.6, // 2段目で消えたダイスが消えるまでの秒数
 };
@@ -124,9 +125,22 @@ export class Field {
     const empty = [];
     for (let z = 0; z < SIZE; z++)
       for (let x = 0; x < SIZE; x++)
-        if (this.stack(x, z).length === 0 && !(x === this.player.x && z === this.player.z) && !this.warnings.some((w) => w.x === x && w.z === z)) empty.push({ x, z });
+        if (this.stack(x, z).length === 0 && !(x === this.player.x && z === this.player.z) && !this.warnings.some((w) => w.x === x && w.z === z) && !this.hasGhost(x, z)) empty.push({ x, z });
     if (empty.length === 0) return null;
     return empty[Math.floor(this.rng() * empty.length)];
+  }
+
+  hasGhost(x, z) {
+    for (const d of this.dice.values()) if (d.state === 'ghost' && d.x === x && d.z === z) return true;
+    return false;
+  }
+
+  // 透明なせり上がりダイス(マスには入れず、すり抜けられる)
+  addGhost(x, z) {
+    const o = randomOrientation(this.rng);
+    const d = { id: this.nextId++, x, z, ...o, state: 'ghost', h: 0, chain: 0, anim: null };
+    this.dice.set(d.id, d);
+    return d;
   }
 
   // ---------- 操作 ----------
@@ -233,7 +247,20 @@ export class Field {
           this.settle(d, true);
         }
       }
-      if (d.state === 'rising') {
+      if (d.state === 'ghost') {
+        // 透明なあいだにダイスが置かれたら出現中止
+        if (this.stack(d.x, d.z).length > 0) {
+          this.dice.delete(d.id);
+          this.events.push({ type: 'cancel', x: d.x, z: d.z });
+          continue;
+        }
+        d.h = Math.min(1, d.h + dt / TIMING.rise);
+        if (d.h >= TIMING.ghost) {
+          // 実体化。プレイヤーが立っていたら持ち上がる
+          d.state = 'rising';
+          this.stack(d.x, d.z).push(d.id);
+        }
+      } else if (d.state === 'rising') {
         d.h = Math.min(1, d.h + dt / TIMING.rise);
         if (d.h >= 1) { d.state = 'idle'; this.settle(d, false); }
       } else if (d.state === 'sinking') {
@@ -267,7 +294,7 @@ export class Field {
       this.warnings.splice(i, 1);
       // 予兆のあいだにダイスが置かれたら取りやめ
       if (this.stack(w.x, w.z).length === 0) {
-        this.addDie(w.x, w.z, 'rising', 0);
+        this.addGhost(w.x, w.z);
         this.events.push({ type: 'strike', x: w.x, z: w.z });
       }
     }
