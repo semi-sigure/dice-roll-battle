@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { Field, Board, DIRS, TIMING } from '../shared/field.js';
 import { Input, ACTIONS, DIR_ACTIONS, bindingLabel } from './input.js';
 import { Net } from './net.js';
+import { MEMBERS, memberById, memberImg } from '../shared/members.js';
 
 const PLAYER_COLORS = ['#ff8a3d', '#4fb3ff', '#6fdc7a', '#ff6fb5'];
 const REGION_TINTS = [['#6a4fa8', '#5a4196'], ['#43589e', '#384b8c'], ['#3f6c79', '#355d69'], ['#7a4a8a', '#6a3d79']];
@@ -86,6 +87,11 @@ let W = 6, D = 6;
 const wx = (x) => x - (W - 1) / 2;
 const wz = (z) => z - (D - 1) / 2;
 
+function slotColor(i) {
+  if (mode === 'online') { const r = roster.find((x) => x.slot === i); if (r) return memberById(r.id).color; }
+  return PLAYER_COLORS[i];
+}
+
 // 床(盤面の形が変わったら作り直す)
 let floorGroup = null, floorKey = '';
 const tileGeo = new THREE.BoxGeometry(0.97, 0.3, 0.97);
@@ -93,7 +99,7 @@ const tileMats = REGION_TINTS.map(([a, b]) => [new THREE.MeshStandardMaterial({ 
 const baseMat = new THREE.MeshStandardMaterial({ color: '#2a2358', roughness: 0.9 });
 
 function buildFloor(board) {
-  const key = `${board.width}x${board.depth}:${board.regions.map((r) => `${r.x0},${r.z0},${r.w},${r.d}`).join('|')}:${board.players.length}`;
+  const key = `${board.width}x${board.depth}:${board.regions.map((r, i) => `${r.x0},${r.z0},${r.w},${r.d},${slotColor(i)}`).join('|')}:${board.players.length}`;
   if (key === floorKey) return;
   floorKey = key;
   if (floorGroup) { scene.remove(floorGroup); floorGroup.traverse((o) => { if (o.geometry && o.geometry !== tileGeo) o.geometry.dispose(); }); }
@@ -112,7 +118,7 @@ function buildFloor(board) {
     base.position.set(wx(r.x0) + (r.w - 1) / 2, -0.92, wz(r.z0) + (r.d - 1) / 2);
     floorGroup.add(base);
     // ふち(プレイヤーの色)
-    const color = multi ? PLAYER_COLORS[i] : '#ff7ac8';
+    const color = multi ? slotColor(i) : '#ff7ac8';
     const rimMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 });
     const cx = wx(r.x0) + (r.w - 1) / 2, cz = wz(r.z0) + (r.d - 1) / 2;
     for (const [sx, sz, w, d] of [[0, -1, r.w + 0.2, 0.08], [0, 1, r.w + 0.2, 0.08], [-1, 0, 0.08, r.d + 0.2], [1, 0, 0.08, r.d + 0.2]]) {
@@ -148,10 +154,30 @@ function makePlayer(color) {
   const marker = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.18, 3), new THREE.MeshBasicMaterial({ color: '#ffeb6b' }));
   marker.rotation.x = Math.PI; marker.position.y = 1.0; marker.visible = false;
   g.add(marker);
-  g.userData = { marker, facing: 0 };
+  // 頭の上の顔アイコン(オンライン対戦のとき)
+  const face = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
+  face.scale.set(0.62, 0.62, 1); face.position.y = 1.15; face.visible = false;
+  g.add(face);
+  g.userData = { marker, face, faceId: null, bodyMat, facing: 0 };
   return g;
 }
 const playerMeshes = PLAYER_COLORS.map((c) => { const m = makePlayer(c); m.visible = false; scene.add(m); return m; });
+const texLoader = new THREE.TextureLoader();
+const faceTex = new Map();
+function faceTexture(id) {
+  if (!faceTex.has(id)) { const t = texLoader.load(memberImg(id)); t.colorSpace = THREE.SRGBColorSpace; faceTex.set(id, t); }
+  return faceTex.get(id);
+}
+// ラウンドの席に合わせて、キャラの色と顔を変える
+function dressPlayers() {
+  playerMeshes.forEach((mesh, i) => {
+    const r = mode === 'online' ? roster.find((x) => x.slot === i) : null;
+    mesh.userData.bodyMat.color.set(slotColor(i));
+    const f = mesh.userData.face;
+    if (r) { f.material.map = faceTexture(r.id); f.material.needsUpdate = true; f.visible = true; }
+    else f.visible = false;
+  });
+}
 
 // ---------- ダイスの表示 ----------
 const dieGeo = new RoundedBoxGeometry(0.94, 0.94, 0.94, 3, 0.09);
@@ -316,7 +342,7 @@ function updatePlayers(board) {
     const p = board.players[i];
     mesh.visible = !!p && p.alive;
     if (!mesh.visible) return;
-    mesh.userData.marker.visible = i === me && board.players.length > 1;
+    mesh.userData.marker.visible = false;
     const top = board.topHeight(p.x, p.z);
     let x = wx(p.x), z = wz(p.z), y = top;
     if (p.action) {
@@ -352,9 +378,8 @@ function updateCamera(board, snap = false) {
   // 自分のフィールドを中心に、盤面全体が入るように映す
   let fx = 0, fz = 0, dist = 10.5;
   if (board && board.regions.length > 1) {
-    const r = board.regions[me] ?? board.regions[0];
-    const rx = wx(r.x0) + (r.w - 1) / 2, rz = wz(r.z0) + (r.d - 1) / 2;
-    fx = rx * 0.35; fz = rz * 0.35;
+    const r = board.regions[me];
+    if (r) { fx = (wx(r.x0) + (r.w - 1) / 2) * 0.35; fz = (wz(r.z0) + (r.d - 1) / 2) * 0.35; }
     dist = board.depth > 4 ? 14.5 : 12;
   }
   const target = camTargetAngle();
@@ -394,7 +419,9 @@ const $ = (id) => document.getElementById(id);
 const footCtx = $('footDie').getContext('2d');
 let lastFoot = -1;
 function updateHud(board) {
+  if (mode === 'online') updateRoster(board);
   const p = board.players[me];
+  for (const c of ['score', 'stats', 'foot']) document.querySelector(`.panel.${c}`).style.display = p ? '' : 'none';
   if (!p) return;
   $('score').textContent = p.score.toLocaleString();
   const t = Math.floor(board.time);
@@ -412,7 +439,6 @@ function updateHud(board) {
     if (v) footCtx.drawImage(faceCanvases[v], 4, 4, 56, 56);
     else { footCtx.strokeStyle = 'rgba(255,255,255,0.3)'; footCtx.setLineDash([4, 4]); footCtx.strokeRect(6, 6, 52, 52); }
   }
-  if (mode === 'online') updateRoster(board);
 }
 
 function nameOf(slot) { return roster.find((r) => r.slot === slot)?.name ?? `P${slot + 1}`; }
@@ -432,7 +458,7 @@ function updateRoster(board) {
   if (key === rosterKey) return;
   rosterKey = key;
   $('roster').innerHTML = rows.sort((a, b) => a.slot - b.slot).map((r) =>
-    `<div class="row ${r.alive ? '' : 'out'} ${r.slot === me ? 'me' : ''}"><span class="dot" style="background:${PLAYER_COLORS[r.slot]}"></span><span class="nm">${esc(r.name)}</span><span class="stars">${'★'.repeat(r.wins)}</span><span>${r.score}</span></div>`,
+    `<div class="row ${r.alive ? '' : 'out'} ${r.slot === me ? 'me' : ''}"><img class="face" src="${memberImg(r.id, r.alive ? '' : 'low')}" alt=""><span class="dot" style="background:${memberById(r.id).color}"></span><span class="nm">${esc(r.name)}</span><span class="stars">${'★'.repeat(r.wins)}</span><span>${r.score}</span></div>`,
   ).join('') + (target >= 0 ? `<div class="target">狙い → ${esc(nameOf(target))}</div>` : '');
 }
 
@@ -499,7 +525,6 @@ let board = null;
 let me = 0;
 let roster = []; // [{id, name, slot, wins}]
 let myId = null;
-let hostId = null;
 let paused = false;
 let settingsOpen = false;
 let lastSentDir = null;
@@ -511,7 +536,7 @@ function setBoard(b) {
   buildFloor(b);
   if (first) {
     // 自分のフィールドが手前に来る向きから始める
-    if (b.regions.length > 1) {
+    if (b.regions.length > 1 && b.regions[me]) {
       const r = b.regions[me];
       const rx = wx(r.x0) + (r.w - 1) / 2, rz = wz(r.z0) + (r.d - 1) / 2;
       camIndex = Math.round((Math.atan2(rx, rz) - Math.PI / 4) / (Math.PI / 2));
@@ -527,6 +552,8 @@ function startPractice() {
   mode = 'practice';
   me = 0;
   board = null;
+  floorKey = '';
+  dressPlayers();
   setBoard(new Field({ seed: (Math.random() * 2 ** 32) >>> 0 }));
   $('roster').classList.add('hidden');
   $('spectate').classList.add('hidden');
@@ -552,37 +579,73 @@ function setPaused(v) {
   if (v) show('pause'); else hideAll();
 }
 
-// ---------- オンライン ----------
-try { $('nameInput').value = localStorage.getItem('dice-roll-battle.name') || ''; } catch { /* */ }
+// ---------- オンライン(いつもの4人) ----------
+const MY_KEY = 'dice-roll-battle.member';
+let lobby = null; // サーバーから届いたロビーの状態
+let savedId = null;
+try { savedId = localStorage.getItem(MY_KEY); } catch { /* */ }
 
-async function goOnline(action) {
-  const name = $('nameInput').value.trim();
-  try { localStorage.setItem('dice-roll-battle.name', name); } catch { /* */ }
-  const code = $('codeInput').value.trim().toUpperCase();
-  if (action === 'join' && code.length !== 4) { $('onlineMsg').textContent = '4文字のコードを入れてください'; return; }
+async function openOnline() {
+  show('online');
+  $('onlineMsg').textContent = '';
+  renderPick();
+  if (net.connected) return;
   $('onlineMsg').textContent = 'サーバーに接続中…(しばらく使われていないと、起動に1分ほどかかります)';
   try {
     await net.connect();
+    $('onlineMsg').textContent = '';
   } catch {
-    $('onlineMsg').textContent = 'サーバーにつながりませんでした。少し待ってからもう一度試してください';
-    return;
+    $('onlineMsg').textContent = 'サーバーにつながりませんでした。少し待ってからもう一度開いてください';
   }
-  $('onlineMsg').textContent = '';
-  net.send(action === 'create' ? { t: 'create', name } : { t: 'join', code, name });
+}
+
+// 開いたとき、前回のメンバーで対戦中なら自動で戻る(再読み込み対策)
+if (savedId) net.connect().catch(() => { /* つながらなければ何もしない */ });
+
+function inMatchPhase(ph) { return ph === 'countdown' || ph === 'playing' || ph === 'roundEnd'; }
+
+function renderPick() {
+  const ms = lobby?.members ?? MEMBERS.map((m) => ({ id: m.id }));
+  const match = lobby && inMatchPhase(lobby.phase);
+  $('onlineSub').textContent = match ? '対戦中です。参加している人は自分を選ぶと戻れます。ほかの人は観戦できます' : '自分を選んで入室';
+  $('memberPick').innerHTML = ms.map((x) => {
+    const m = memberById(x.id);
+    const taken = x.online && x.id !== myId;
+    const blocked = !lobby || taken || (match && !x.playing);
+    const st = !lobby ? '…' : taken ? '入室中' : match ? (x.playing ? '対戦中(戻る)' : '観戦のみ') : 'ここを選ぶ';
+    return `<button class="mcard" data-id="${x.id}" ${blocked ? 'disabled' : ''} style="--c:${m.color}"><img src="${memberImg(x.id)}" alt=""><b>${esc(m.name)}</b><small>${st}</small></button>`;
+  }).join('');
+  $('memberPick').querySelectorAll('button.mcard').forEach((b) => b.addEventListener('click', () => net.send({ t: 'pick', id: b.dataset.id })));
+}
+
+function renderLobby() {
+  if (!lobby) return;
+  $('lobbyList').innerHTML = lobby.members.map((x) => {
+    const m = memberById(x.id);
+    const st = x.joined ? (x.id === myId ? 'あなた' : '入室中') : '未入室';
+    return `<div class="mcard ${x.joined ? 'on' : 'off'}" style="--c:${m.color}"><img src="${memberImg(x.id)}" alt=""><b>${esc(m.name)}</b><small>${st}</small></div>`;
+  }).join('');
+  const n = lobby.members.filter((x) => x.joined).length;
+  $('startMatchBtn').disabled = n < 2;
+  $('startMatchBtn').textContent = `スタート(${n}人)`;
+  $('lobbyMsg').textContent = n < 2 ? '2人以上そろったらスタートできます' : '';
 }
 
 function leaveOnline() {
-  if (net.connected) { net.send({ t: 'leave' }); }
+  if (net.connected) net.send({ t: 'leave' });
   net.close();
-  roster = []; myId = null; hostId = null;
+  myId = null; lobby = null; roster = [];
   lastSentDir = null;
 }
 
 net.onclose = () => {
-  if (mode === 'online' || !$('lobby').classList.contains('hidden')) {
+  const wasOnline = mode === 'online' || ['online', 'lobby', 'result'].some((id) => !$(id).classList.contains('hidden'));
+  lobby = null; myId = null;
+  if (wasOnline) {
     toTitle();
     show('online');
-    $('onlineMsg').textContent = 'サーバーとの接続が切れました';
+    renderPick();
+    $('onlineMsg').textContent = 'サーバーとの接続が切れました。戻るを押してから、もう一度開いてください';
   }
 };
 
@@ -590,35 +653,39 @@ net.on('error', (m) => {
   if (!$('lobby').classList.contains('hidden')) $('lobbyMsg').textContent = m.msg;
   else $('onlineMsg').textContent = m.msg;
 });
-net.on('joined', (m) => { myId = m.you; $('roomCode').textContent = m.code; });
+net.on('you', (m) => {
+  myId = m.id;
+  try { localStorage.setItem(MY_KEY, m.id); } catch { /* */ }
+  savedId = m.id;
+});
 net.on('lobby', (m) => {
-  roster = m.players;
-  hostId = m.players.find((p) => p.host)?.id ?? null;
-  $('roomCode').textContent = m.code;
-  $('lobbyList').innerHTML = m.players.map((p) =>
-    `<li><span class="dot" style="background:${PLAYER_COLORS[p.slot]}"></span>${esc(p.name)}${p.id === myId ? '(あなた)' : ''}<span class="tag">${p.host ? 'ホスト' : ''}</span></li>`).join('');
-  const isHost = hostId === myId;
-  $('startMatchBtn').style.display = isHost ? '' : 'none';
-  $('lobbyMsg').textContent = isHost ? (m.players.length < 2 ? '2人以上そろったらスタートできます' : '') : 'ホストがスタートするのを待っています';
-  if (m.phase === 'lobby' || m.phase === 'matchEnd') {
-    if ($('result').classList.contains('hidden')) {
-      mode = 'none';
-      $('hud').classList.add('hidden');
-      show('lobby');
-    }
+  lobby = m;
+  renderPick();
+  renderLobby();
+  const match = inMatchPhase(m.phase);
+  // 対戦中に再読み込みした人は、自動で同じ席に戻す
+  if (!myId && match && savedId) {
+    const x = m.members.find((q) => q.id === savedId);
+    if (x && x.playing && !x.online) net.send({ t: 'pick', id: savedId });
+  }
+  if (myId && !match && mode !== 'online' && $('result').classList.contains('hidden')) {
+    if (!$('online').classList.contains('hidden') || !$('lobby').classList.contains('hidden')) show('lobby');
   }
 });
 net.on('round', (m) => {
-  roster = m.players;
-  me = roster.find((p) => p.id === myId)?.slot ?? 0;
+  roster = m.players.map((p) => ({ ...p, name: memberById(p.id).name }));
+  me = roster.find((p) => p.id === myId)?.slot ?? -1;
   mode = 'online';
   clearDice(); clearWarnings();
   board = null;
+  floorKey = '';
   rosterKey = '';
   lastFoot = -1;
+  dressPlayers();
   $('popups').innerHTML = '';
   $('roster').classList.remove('hidden');
-  $('spectate').classList.add('hidden');
+  $('spectate').textContent = me < 0 ? '観戦中' : '脱落… 観戦中';
+  $('spectate').classList.toggle('hidden', me >= 0);
   hideAll();
   document.activeElement?.blur?.();
 });
@@ -641,13 +708,16 @@ function bigText(text, ms) {
 }
 
 function showRoundResult(m, final) {
-  roster = m.players;
-  const w = m.players.find((p) => p.id === m.winner);
-  const champ = final ? m.players.find((p) => p.id === m.champion) : null;
-  $('resultTitle').textContent = champ ? `🏆 ${champ.name} の優勝!` : w ? `${w.name} の勝ち!` : '引き分け';
-  $('resultList').innerHTML = [...m.players].sort((a, b) => b.wins - a.wins || b.score - a.score).map((p) =>
-    `<li class="${p.id === (champ ?? w)?.id ? 'win' : ''}"><span class="dot" style="background:${PLAYER_COLORS[p.slot]}"></span>${esc(p.name)}<span class="stars">${'★'.repeat(p.wins)}${'☆'.repeat(Math.max(0, 2 - p.wins))}</span></li>`).join('');
-  $('resultNote').textContent = final ? '' : `第${m.round + 1}ラウンドがまもなく始まります`;
+  roster = m.players.map((p) => ({ ...p, name: memberById(p.id).name }));
+  const top = final ? m.champion : m.winner;
+  const w = top ? memberById(top) : null;
+  $('resultTitle').textContent = w ? (final ? `🏆 ${w.name} の優勝!` : `${w.name} の勝ち!`) : '引き分け';
+  $('resultList').innerHTML = [...m.players].sort((a, b) => b.wins - a.wins || b.score - a.score).map((p) => {
+    const mm = memberById(p.id);
+    const mood = p.id === top ? 'high' : 'low';
+    return `<div class="mcard ${p.id === top ? 'win' : ''}" style="--c:${mm.color}"><img src="${memberImg(p.id, mood)}" alt=""><b>${esc(mm.name)}</b><span class="stars">${'★'.repeat(p.wins)}${'☆'.repeat(Math.max(0, 2 - p.wins))}</span></div>`;
+  }).join('');
+  $('resultNote').textContent = final ? '' : `第${m.round + 1}ラウンドがまもなく始まります(席はランダム)`;
   $('resultBtns').style.display = final ? '' : 'none';
   $('spectate').classList.add('hidden');
   lastSentDir = null;
@@ -715,8 +785,8 @@ function handleActions() {
 function backFrom(id) {
   if (id === 'settings') closeSettings();
   else if (id === 'pause') setPaused(false);
-  else if (id === 'online') show('title');
-  else if (id === 'lobby') { leaveOnline(); show('online'); }
+  else if (id === 'online') { leaveOnline(); show('title'); }
+  else if (id === 'lobby') { net.send({ t: 'leave' }); myId = null; show('online'); }
   else if (id === 'result' && $('resultBtns').style.display !== 'none') $('resultOk').click();
   else if (id === 'gameover') toTitle();
 }
@@ -777,14 +847,11 @@ document.querySelectorAll('[data-open-settings]').forEach((b) => b.addEventListe
 $('closeSettings').addEventListener('click', closeSettings);
 $('resetBinds').addEventListener('click', () => { input.resetDefaults(); renderBindTable(); updateHelp(); setFocus($('resetBinds')); });
 $('practiceBtn').addEventListener('click', startPractice);
-$('onlineBtn').addEventListener('click', () => { show('online'); $('onlineMsg').textContent = ''; });
-$('onlineBack').addEventListener('click', () => show('title'));
-$('createBtn').addEventListener('click', () => goOnline('create'));
-$('joinBtn').addEventListener('click', () => goOnline('join'));
-$('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') goOnline('join'); });
+$('onlineBtn').addEventListener('click', openOnline);
+$('onlineBack').addEventListener('click', () => { leaveOnline(); show('title'); });
 $('startMatchBtn').addEventListener('click', () => net.send({ t: 'start' }));
-$('leaveBtn').addEventListener('click', () => { leaveOnline(); show('online'); });
-$('resultOk').addEventListener('click', () => { mode = 'none'; $('hud').classList.add('hidden'); clearDice(); clearWarnings(); show('lobby'); });
+$('leaveBtn').addEventListener('click', () => { net.send({ t: 'leave' }); myId = null; show('online'); renderPick(); });
+$('resultOk').addEventListener('click', () => { mode = 'none'; $('hud').classList.add('hidden'); clearDice(); clearWarnings(); if (myId) { renderLobby(); show('lobby'); } else { show('online'); renderPick(); } });
 $('retryBtn').addEventListener('click', startPractice);
 $('toTitleBtn').addEventListener('click', toTitle);
 $('resumeBtn').addEventListener('click', () => setPaused(false));
@@ -824,7 +891,7 @@ function step(dt, nowSec) {
     board.events.length = 0;
   } else if (mode === 'online' && board) {
     board.visualUpdate(dt);
-    const held = !menuOpen && board.players[me]?.alive ? input.heldDir() : null;
+    const held = me >= 0 && !menuOpen && board.players[me]?.alive ? input.heldDir() : null;
     const dir = held ? screenToDir(held) : null;
     if (dir !== lastSentDir) { net.send({ t: 'hold', d: dir }); lastSentDir = dir; }
     if (countdown > 0) {

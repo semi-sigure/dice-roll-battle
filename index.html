@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ダイスロール・バトル</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="src/client/style.css">
 <script type="importmap">
 { "imports": {
@@ -36,7 +37,7 @@
 
 <div id="popups"></div>
 <div id="bigText" class="hidden"></div>
-<div id="spectate" class="hidden">脱落… 観戦中</div>
+<div id="spectate" class="hidden">観戦中</div>
 
 <div id="title" class="overlay">
   <div class="card">
@@ -56,25 +57,20 @@
 </div>
 
 <div id="online" class="overlay hidden">
-  <div class="card">
-    <h1>オンライン対戦</h1>
-    <p class="sub">2〜4人。部屋を作ってコードを教えるか、もらったコードで参加</p>
-    <label class="field">名前<input id="nameInput" maxlength="10" placeholder="なまえ"></label>
-    <div class="btns"><button id="createBtn">部屋を作る</button></div>
-    <div class="or">または</div>
-    <label class="field">部屋のコード<input id="codeInput" maxlength="4" placeholder="ABCD" class="code"></label>
-    <div class="btns"><button id="joinBtn">参加する</button></div>
+  <div class="card wide">
+    <h1>だれでプレイする?</h1>
+    <p class="sub" id="onlineSub">自分を選んで入室</p>
+    <div id="memberPick" class="memberpick"></div>
     <p class="msg" id="onlineMsg"></p>
     <div class="btns"><button class="sub" id="onlineBack">戻る</button></div>
   </div>
 </div>
 
 <div id="lobby" class="overlay hidden">
-  <div class="card">
-    <p class="sub">部屋のコード</p>
-    <div id="roomCode" class="roomcode">----</div>
-    <p class="keys">このコードを友達に教えてください</p>
-    <ul id="lobbyList" class="lobbylist"></ul>
+  <div class="card wide">
+    <h1>ロビー</h1>
+    <div id="lobbyList" class="memberpick"></div>
+    <p class="keys">2人以上そろったら、だれでもスタートできます。席(隣り合う相手)はラウンドごとにランダム</p>
     <p class="msg" id="lobbyMsg"></p>
     <div class="btns"><button id="startMatchBtn">スタート</button><button class="sub" id="leaveBtn">退出</button></div>
   </div>
@@ -83,7 +79,7 @@
 <div id="result" class="overlay hidden">
   <div class="card">
     <h1 id="resultTitle"></h1>
-    <ul id="resultList" class="lobbylist"></ul>
+    <div id="resultList" class="memberpick"></div>
     <p class="keys" id="resultNote"></p>
     <div class="btns" id="resultBtns"><button id="resultOk">ロビーへ</button></div>
   </div>

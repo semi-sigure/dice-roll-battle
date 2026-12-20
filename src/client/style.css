@@ -78,3 +78,17 @@ button:focus:not(.pad-focus) { outline: none; }
 .lobbylist .stars { margin-left: auto; color: #ffeb6b; }
 .lobbylist li.win { outline: 2px solid #ffeb6b; }
 .popup.danger { color: #ff8080; text-shadow: 0 3px 0 #000, 0 0 22px rgba(255, 40, 40, 0.9); }
+
+.memberpick { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin: 16px 0; }
+.mcard { pointer-events: auto; width: 150px; padding: 10px 8px 12px; border-radius: 16px; background: #2f2866; color: #fff; display: flex; flex-direction: column; align-items: center; gap: 6px; border: 3px solid transparent; font: inherit; }
+button.mcard { cursor: pointer; }
+button.mcard:hover:not(:disabled) { background: #3d3480; }
+button.mcard:disabled { opacity: 0.45; cursor: default; }
+.mcard img { width: 110px; height: 110px; object-fit: contain; }
+.mcard b { font-size: 16px; }
+.mcard small { font-size: 12px; color: #b9b2ff; }
+.mcard.on { border-color: var(--c); }
+.mcard.off { opacity: 0.4; }
+.mcard.win { border-color: #ffeb6b; box-shadow: 0 0 20px rgba(255, 235, 107, 0.5); }
+.mcard .stars { color: #ffeb6b; letter-spacing: 2px; }
+.roster .face { width: 26px; height: 26px; object-fit: contain; flex: none; }
