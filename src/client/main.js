@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Field, Board, DIRS, TIMING, vsRegions, vsSize } from '../shared/field.js';
+import { Field, Board, DIRS, TIMING, vsRegions, vsSize, TYPES, TYPE_KEYS, DICE_LABELS } from '../shared/field.js';
 import { Input, ACTIONS, DIR_ACTIONS, bindingLabel } from './input.js';
 import { Net } from './net.js';
 import { MEMBERS, memberById, memberImg } from '../shared/members.js';
@@ -48,12 +48,31 @@ for (let v = 1; v <= 6; v++) {
   ghostMaterials[v] = faceMaterials[v].clone();
   Object.assign(ghostMaterials[v], { transparent: true, opacity: 0.32, depthWrite: false, emissive: new THREE.Color('#7fe8ff'), emissiveIntensity: 0.25 });
 }
+// 特殊ダイス: 面の色に色をかけて見分ける
+const KIND_STYLE = {
+  ice: { color: '#bdefff', emissive: '#3fc8ff', ei: 0.18, opacity: 0.82, roughness: 0.15, metalness: 0.1 },
+  ghost: { color: '#d8c6ff', emissive: '#a070ff', ei: 0.25, opacity: 0.5, roughness: 0.5, metalness: 0 },
+  magnet: { color: '#7a7488', emissive: '#ff3050', ei: 0.12, roughness: 0.35, metalness: 0.55 },
+  iron: { color: '#9aa2ad', emissive: '#000000', ei: 0, roughness: 0.28, metalness: 0.85 },
+};
+const kindMaterials = {};
+for (const [k, st] of Object.entries(KIND_STYLE)) {
+  kindMaterials[k] = {};
+  for (let v = 1; v <= 6; v++) {
+    const m = faceMaterials[v].clone();
+    m.color = new THREE.Color(st.color);
+    m.emissive = new THREE.Color(st.emissive); m.emissiveIntensity = st.ei;
+    m.roughness = st.roughness; m.metalness = st.metalness;
+    if (st.opacity) { m.transparent = true; m.opacity = st.opacity; m.depthWrite = st.opacity > 0.7; }
+    kindMaterials[k][v] = m;
+  }
+}
 const matCache = new Map();
-function materialsFor(o, ghost = false) {
-  const key = `${o.t}${o.n}${o.e}${ghost ? 'g' : ''}`;
+function materialsFor(o, ghost = false, kind = null) {
+  const key = `${o.t}${o.n}${o.e}${ghost ? 'g' : ''}${kind || ''}`;
   let m = matCache.get(key);
   if (!m) {
-    const F = ghost ? ghostMaterials : faceMaterials;
+    const F = ghost ? ghostMaterials : kind ? kindMaterials[kind] : faceMaterials;
     // BoxGeometry の面の順: +x, -x, +y, -y, +z, -z
     m = [F[o.e], F[7 - o.e], F[o.t], F[7 - o.t], F[7 - o.n], F[o.n]];
     matCache.set(key, m);
@@ -160,7 +179,16 @@ function makePlayer(color) {
   const face = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
   face.scale.set(0.62, 0.62, 1); face.position.y = 1.15; face.visible = false;
   g.add(face);
-  g.userData = { marker, face, faceId: null, bodyMat, facing: 0 };
+  // 気絶したときに頭の上で回る星
+  const stars = new THREE.Group();
+  for (let k = 0; k < 4; k++) {
+    const st = new THREE.Mesh(new THREE.OctahedronGeometry(0.06), new THREE.MeshBasicMaterial({ color: '#ffeb6b' }));
+    st.position.set(Math.cos(k * Math.PI / 2) * 0.28, 0, Math.sin(k * Math.PI / 2) * 0.28);
+    stars.add(st);
+  }
+  stars.position.y = 0.78; stars.visible = false;
+  g.add(stars);
+  g.userData = { marker, face, faceId: null, bodyMat, facing: 0, stars };
   return g;
 }
 const playerMeshes = PLAYER_COLORS.map((c) => { const m = makePlayer(c); m.visible = false; scene.add(m); return m; });
@@ -192,7 +220,7 @@ const dieViews = new Map();
 function getView(d) {
   let v = dieViews.get(d.id);
   if (!v) {
-    const mesh = new THREE.Mesh(d.jumbo ? jumboGeo : dieGeo, materialsFor(d));
+    const mesh = new THREE.Mesh(d.jumbo ? jumboGeo : dieGeo, materialsFor(d, false, d.kind));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     const outline = new THREE.LineSegments(d.jumbo ? jumboOutlineGeo : outlineGeo, new THREE.LineBasicMaterial({ color: '#6bf3ff', transparent: true }));
@@ -220,7 +248,7 @@ function updateDice(board, now) {
     m.castShadow = d.state !== 'ghost';
 
     if (d.jumbo) {
-      m.material = materialsFor(d);
+      m.material = materialsFor(d, false, d.kind);
       m.quaternion.identity();
       m.position.set(wx(d.x) + 0.5, d.state === 'falling' ? d.y + 1 : 2 * d.h - 1, wz(d.z) + 0.5);
       if (d.state === 'fading') m.scale.setScalar(Math.max(0.01, d.fade));
@@ -230,17 +258,29 @@ function updateDice(board, now) {
       const baseY = board.baseHeight(d);
       tmpQ.setFromAxisAngle(tmpV.set(dir.dz, 0, -dir.dx).normalize(), (Math.PI / 2) * t);
       const off = new THREE.Vector3(-dir.dx * 0.5, 0.5, -dir.dz * 0.5).applyQuaternion(tmpQ);
-      m.material = materialsFor(f);
+      m.material = materialsFor(f, false, d.kind);
       m.quaternion.copy(tmpQ);
       m.position.set(wx(f.x) + dir.dx * 0.5 + off.x, f.base + off.y + (baseY - f.base) * t, wz(f.z) + dir.dz * 0.5 + off.z);
     } else if (d.anim && d.anim.type === 'slide') {
       const a = d.anim, f = a.from;
       const t = easeInOut(Math.min(1, a.elapsed / a.dur));
-      m.material = materialsFor(d);
+      m.material = materialsFor(d, false, d.kind);
       m.quaternion.identity();
-      m.position.set(wx(f.x + (d.x - f.x) * t), 0.5, wz(f.z + (d.z - f.z) * t));
+      m.position.set(wx(f.x + (d.x - f.x) * t), f.base + 0.5 + (board.baseHeight(d) - f.base) * t, wz(f.z + (d.z - f.z) * t));
+    } else if (d.anim && d.anim.type === 'hop') {
+      // ダイスといっしょにジャンプ
+      const a = d.anim, f = a.from;
+      const t = Math.min(1, a.elapsed / a.dur);
+      const e = easeInOut(t);
+      m.material = materialsFor(d, false, d.kind);
+      m.quaternion.identity();
+      m.position.set(wx(f.x + (d.x - f.x) * e), 0.5 + (board.baseHeight(d)) * e + Math.sin(t * Math.PI) * 0.7, wz(f.z + (d.z - f.z) * e));
+    } else if (d.state === 'carried') {
+      // 位置は updatePlayers で頭の上に合わせる
+      m.material = materialsFor(d, false, d.kind);
+      m.quaternion.identity();
     } else {
-      m.material = materialsFor(d, d.state === 'ghost');
+      m.material = materialsFor(d, d.state === 'ghost', d.kind);
       m.quaternion.identity();
       const y = d.state === 'falling' ? d.y + 0.5 : board.baseHeight(d) + d.h - 0.5;
       m.position.set(wx(d.x), y, wz(d.z));
@@ -353,17 +393,26 @@ function updatePlayers(board) {
       const riding = a.ridingId != null ? dieViews.get(a.ridingId) : null;
       if (riding) {
         x = riding.mesh.position.x; z = riding.mesh.position.z;
-        y = riding.mesh.position.y + 0.5 + Math.sin(t * Math.PI) * 0.22;
+        y = riding.mesh.position.y + 0.5 + Math.sin(t * Math.PI) * (a.jump ? 0.3 : 0.22);
       } else {
         const e = easeInOut(t);
         x = wx(a.fromX + (p.x - a.fromX) * e);
         z = wz(a.fromZ + (p.z - a.fromZ) * e);
-        y = a.fromY + (top - a.fromY) * e + Math.sin(t * Math.PI) * 0.18;
+        y = a.fromY + (top - a.fromY) * e + Math.sin(t * Math.PI) * (a.jump ? 0.9 : 0.18);
       }
       const dx = p.x - a.fromX, dz = p.z - a.fromZ;
       if (dx || dz) mesh.userData.facing = Math.atan2(dx, dz);
     }
     mesh.position.set(x, y, z);
+    // 向き(止まっているときも、最後に押した方向を向く)
+    if (!p.action && p.dir && DIRS[p.dir]) mesh.userData.facing = Math.atan2(DIRS[p.dir].dx, DIRS[p.dir].dz);
+    // 持ち上げているダイスは頭の上
+    if (p.carry != null) { const v = dieViews.get(p.carry); if (v) { v.mesh.scale.setScalar(0.62); v.mesh.position.set(x, y + 1.0, z); } }
+    const stars = mesh.userData.stars;
+    stars.visible = p.stun > 0;
+    if (stars.visible) stars.rotation.y += 0.12;
+    mesh.userData.face.position.y = p.carry != null ? 1.65 : 1.15;
+    stars.position.y = p.carry != null ? 0.62 : 0.78;
     let diff = mesh.userData.facing - mesh.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
@@ -444,6 +493,7 @@ function updateHud(board) {
 }
 
 function displayName(id, cpu) { return memberById(id).name + (cpu ? '(CPU)' : ''); }
+function typeOfSlot(slot) { return board?.players[slot]?.type ?? 'allround'; }
 function nameOf(slot) { return roster.find((r) => r.slot === slot)?.name ?? `P${slot + 1}`; }
 
 let rosterKey = '';
@@ -461,7 +511,7 @@ function updateRoster(board) {
   if (key === rosterKey) return;
   rosterKey = key;
   $('roster').innerHTML = rows.sort((a, b) => a.slot - b.slot).map((r) =>
-    `<div class="row ${r.alive ? '' : 'out'} ${r.slot === me ? 'me' : ''}"><img class="face" src="${memberImg(r.id, r.alive ? '' : 'low')}" alt=""><span class="dot" style="background:${memberById(r.id).color}"></span><span class="nm">${esc(r.name)}</span><span class="stars">${'★'.repeat(r.wins)}</span><span>${r.score}</span></div>`,
+    `<div class="row ${r.alive ? '' : 'out'} ${r.slot === me ? 'me' : ''}"><img class="face" src="${memberImg(r.id, r.alive ? '' : 'low')}" alt=""><span class="dot" style="background:${memberById(r.id).color}"></span><span class="nm">${esc(r.name)}<small class="tp">${TYPES[typeOfSlot(r.slot)]?.label ?? ''}</small></span><span class="stars">${'★'.repeat(r.wins)}</span><span>${r.score}</span></div>`,
   ).join('') + (target >= 0 ? `<div class="target">狙い → ${esc(nameOf(target))}</div>` : '');
 }
 
@@ -485,8 +535,10 @@ function handleEvents(list) {
       case 'reserve': if (mine) popup('予約チェイン!', 'small'); break;
       case 'cancel': if (e.region === me) popup('出現中止!', 'small'); break;
       case 'strike': strikeFlash(e.x, e.z); break;
+      case 'stun': if (e.player === me) popup('気絶!', 'danger'); break;
+      case 'stack': if (mine) popup('2段積み!', 'small'); break;
       case 'attack':
-        if (e.to === me) popup(`攻撃が来る! ×${e.n}`, 'danger');
+        if (e.to === me) popup(`攻撃が来る! ×${e.n}${e.special ? `(${DICE_LABELS[e.kind]}×${e.special})` : ''}`, 'danger');
         else if (e.from === me) popup(`攻撃 ×${e.n} → ${nameOf(e.to)}`, 'small');
         break;
       case 'jumbo':
@@ -552,12 +604,15 @@ function setBoard(b) {
 let practiceCfg = null; // null = ひとり(スコアアタック)。{ self, count, level } = CPU対戦
 let cpus = [];
 const PRACTICE_KEY = 'dice-roll-battle.practice';
-let pSel = { self: 'yoshiki', count: 3, level: 'normal' };
+let pSel = { self: 'yoshiki', count: 3, level: 'normal', type: 'allround' };
 try { Object.assign(pSel, JSON.parse(localStorage.getItem(PRACTICE_KEY) || '{}')); } catch { /* */ }
 
 function renderPracticeSetup() {
   const opt = (key, val, html) => `<button data-k="${key}" data-v="${val}" class="${String(pSel[key]) === String(val) ? 'sel' : ''}">${html}</button>`;
   $('pSelf').innerHTML = MEMBERS.map((m) => opt('self', m.id, `<img src="${memberImg(m.id)}" alt="">${esc(m.name)}`)).join('');
+  $('pType').innerHTML = TYPE_KEYS.map((k) => opt('type', k, TYPES[k].label)).join('');
+  const t = TYPES[pSel.type] ?? TYPES.allround;
+  $('pTypeInfo').textContent = `攻撃ダイス: ${t.dice ? DICE_LABELS[t.dice] : '普通'} ・ 足の速さ: ${'★'.repeat(t.speed)} ・ 得意目: ${t.strong === 'all' ? '全部' : t.strong.join('・')}`;
   $('pCount').innerHTML = [1, 2, 3].map((n) => opt('count', n, `${n}人`)).join('');
   $('pLevel').innerHTML = Object.entries(CPU_LEVELS).map(([k, v]) => opt('level', k, v.label)).join('');
   document.querySelectorAll('#practice .opts button').forEach((b) => b.addEventListener('click', () => {
@@ -580,7 +635,7 @@ function startPractice(cfg = practiceCfg) {
     me = 0;
     roster = [];
     cpus = [];
-    setBoard(new Field({ seed: (Math.random() * 2 ** 32) >>> 0 }));
+    setBoard(new Field({ seed: (Math.random() * 2 ** 32) >>> 0, type: pSel.type }));
     $('roster').classList.add('hidden');
   } else {
     // 自分 + CPU。CPUは自分以外のメンバーから選び、席はランダム
@@ -590,7 +645,9 @@ function startPractice(cfg = practiceCfg) {
     me = ids.indexOf(cfg.self);
     cpus = ids.map((id) => (id === cfg.self ? null : new Cpu(cfg.level)));
     const n = ids.length;
-    setBoard(new Board({ seed: (Math.random() * 2 ** 32) >>> 0, ...vsSize(n), regions: vsRegions(n), initialDice: 8 }));
+    // CPUのタイプはランダム
+    const types = ids.map((id) => (id === cfg.self ? cfg.type || 'allround' : TYPE_KEYS[Math.floor(Math.random() * TYPE_KEYS.length)]));
+    setBoard(new Board({ seed: (Math.random() * 2 ** 32) >>> 0, ...vsSize(n), regions: vsRegions(n), initialDice: 8, types }));
     rosterKey = '';
     $('roster').classList.remove('hidden');
   }
@@ -682,13 +739,25 @@ function renderLobby() {
     const st = x.online ? (x.id === myId ? 'あなた' : '入室中') : x.cpu ? `CPU(${CPU_LEVELS[x.cpu].label})` : '未入室';
     const cpuBtns = x.online ? '' : `<div class="cpubtns">${Object.entries(CPU_LEVELS).map(([k, v]) =>
       `<button data-cpu="${x.id}" data-level="${x.cpu === k ? '' : k}" class="${x.cpu === k ? 'sel' : ''}">${v.label}</button>`).join('')}</div>`;
-    return `<div class="lcard"><div class="mcard ${x.joined ? 'on' : 'off'} ${x.cpu ? 'cpu' : ''}" style="--c:${m.color}"><img src="${memberImg(x.id)}" alt=""><b>${esc(m.name)}</b><small>${st}</small></div>${cpuBtns}</div>`;
+    const typeRow = x.id === myId
+      ? `<div class="cpubtns typebtns">${TYPE_KEYS.map((k) => `<button data-type="${k}" class="${x.type === k ? 'sel' : ''}">${TYPES[k].label}</button>`).join('')}</div>`
+      : `<small class="tp">${x.cpu ? 'タイプ: ランダム' : x.joined ? `タイプ: ${TYPES[x.type]?.label ?? ''}` : ''}</small>`;
+    return `<div class="lcard"><div class="mcard ${x.joined ? 'on' : 'off'} ${x.cpu ? 'cpu' : ''}" style="--c:${m.color}"><img src="${memberImg(x.id)}" alt=""><b>${esc(m.name)}</b><small>${st}</small></div>${typeRow}${cpuBtns}</div>`;
   }).join('');
   $('lobbyList').querySelectorAll('[data-cpu]').forEach((b) => b.addEventListener('click', () => {
     const key = `[data-cpu="${b.dataset.cpu}"][data-level="${b.dataset.level}"]`;
     net.send({ t: 'cpu', id: b.dataset.cpu, level: b.dataset.level || null });
     pendingFocus = b.dataset.cpu;
   }));
+  $('lobbyList').querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => {
+    net.send({ t: 'type', type: b.dataset.type });
+    pendingFocus = `type:${b.dataset.type}`;
+  }));
+  if (pendingFocus && pendingFocus.startsWith('type:')) {
+    const b = $('lobbyList').querySelector(`[data-type="${pendingFocus.slice(5)}"]`);
+    if (b && !$('lobby').classList.contains('hidden')) setFocus(b);
+    pendingFocus = null;
+  }
   if (pendingFocus) {
     const b = $('lobbyList').querySelector(`[data-cpu="${pendingFocus}"].sel`) || $('lobbyList').querySelector(`[data-cpu="${pendingFocus}"]`);
     if (b && !$('lobby').classList.contains('hidden')) setFocus(b);
@@ -848,10 +917,22 @@ function handleActions() {
       continue;
     }
     if (DIR_ACTIONS.includes(a)) continue;
+    if (a === 'jump' || a === 'lift') { doAction(a); continue; }
     if (a === 'restart' && mode === 'practice') startPractice();
     else if (a === 'pause' && mode === 'practice' && !board.gameOver) setPaused(!paused);
     else if (a === 'camL') camIndex--;
     else if (a === 'camR') camIndex++;
+  }
+}
+
+function doAction(a) {
+  if (!board || me < 0 || !board.players[me]?.alive) return;
+  const held = input.heldDir();
+  const d = held ? screenToDir(held) : null;
+  if (mode === 'practice' && !paused) {
+    if (a === 'jump') board.jump(me, d); else board.lift(me);
+  } else if (mode === 'online') {
+    net.send({ t: 'act', a, d });
   }
 }
 
@@ -868,7 +949,7 @@ function backFrom(id) {
 
 function updateHelp() {
   const k = (a) => input.bindings.key[a].filter(Boolean).map((c) => bindingLabel('key', c)).join('/') || '—';
-  $('help').textContent = `移動 ${k('up')} ${k('left')} ${k('down')} ${k('right')} ・ 視点 ${k('camL')} ${k('camR')} ・ ポーズ ${k('pause')} ・ やり直し ${k('restart')}`;
+  $('help').textContent = `移動 ${k('up')} ${k('left')} ${k('down')} ${k('right')} ・ ジャンプ ${k('jump')} ・ 持ち上げ/投げ ${k('lift')} ・ 視点 ${k('camL')} ${k('camR')} ・ ポーズ ${k('pause')}`;
 }
 
 // ボタン設定画面

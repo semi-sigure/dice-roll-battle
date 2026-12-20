@@ -6,7 +6,7 @@
   "private": true,
   "scripts": {
     "start": "node server/index.js",
-    "test": "node tests/field.test.js && node tests/board.test.js && node tests/cpu.test.js"
+    "test": "node tests/field.test.js && node tests/board.test.js && node tests/special.test.js && node tests/cpu.test.js"
   },
   "dependencies": {
     "ws": "^8.23.4"

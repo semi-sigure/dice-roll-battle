@@ -102,3 +102,8 @@ button.mcard:disabled { opacity: 0.45; cursor: default; }
 .cpubtns button { font-size: 11px; padding: 4px 8px; background: #2f2866; color: #fff; border: 1px solid #4a3f99; }
 .cpubtns button.sel { background: #ffeb6b; color: #221d4d; }
 .mcard.cpu { border-style: dashed; }
+
+.tp { display: block; font-size: 10px; color: #b9b2ff; font-weight: 400; }
+.roster .nm .tp { display: inline; margin-left: 6px; }
+.typebtns { flex-wrap: wrap; justify-content: center; max-width: 170px; }
+.lcard small.tp { margin-top: 2px; }

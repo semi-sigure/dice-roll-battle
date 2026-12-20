@@ -1,0 +1,227 @@
+// node tests/special.test.js — タイプ・特殊ダイス・ジャンプ/持ち上げのテスト
+import assert from 'node:assert/strict';
+import { Board, TIMING, ATTACK, STUN_TIME, rollOrientation } from '../src/shared/field.js';
+
+let passed = 0;
+function test(name, fn) { fn(); passed++; console.log('ok -', name); }
+
+const GRID = [{ x0: 0, z0: 0, w: 6, d: 4 }, { x0: 6, z0: 0, w: 6, d: 4 }];
+function vs(types = ['allround', 'allround']) {
+  const b = new Board({ seed: 5, width: 12, depth: 4, regions: GRID, initialDice: 0, types });
+  for (const r of b.regions) r.spawnTimer = 9999;
+  b.spawnInterval = () => 9999;
+  b.players[0].x = 0; b.players[0].z = 3;
+  b.players[1].x = 11; b.players[1].z = 3;
+  return b;
+}
+function put(b, x, z, t, kind) {
+  const n = t === 2 || t === 5 ? 1 : 2;
+  const e = [1, 2, 3, 4, 5, 6].find((v) => v !== t && v !== 7 - t && v !== n && v !== 7 - n);
+  const d = b.addDie(x, z, 'idle', 1);
+  Object.assign(d, { t, n, e });
+  if (kind) d.kind = kind;
+  return d;
+}
+function run(b, sec) { for (let i = 0; i < Math.round(sec * 60); i++) b.update(1 / 60); }
+function place(b, pi, x, z) { b.players[pi].x = x; b.players[pi].z = z; }
+
+test('足の速さ: アイアン(★1)は遅く、アイス(★4)は速い', () => {
+  const b = vs(['iron', 'ice']);
+  place(b, 0, 0, 0); b.move(0, 'E');
+  place(b, 1, 6, 0); b.move(1, 'E');
+  assert.ok(Math.abs(b.players[0].action.dur - TIMING.walk / 0.7) < 1e-9);
+  assert.ok(Math.abs(b.players[1].action.dur - TIMING.walk / 1.3) < 1e-9);
+});
+
+test('得意目: アイスは3と4で消すと攻撃1.5倍、それ以外は等倍', () => {
+  const b = vs(['ice', 'allround']);
+  for (let i = 0; i < 3; i++) put(b, i, 0, 3);
+  b.settle(b.die(b.stack(2, 0)[0]), 0); // 9点 → 13.5
+  assert.ok(Math.abs(b.players[0].pool - 13.5) < 1e-9);
+  for (let i = 0; i < 5; i++) put(b, i, 2, 5);
+  b.settle(b.die(b.stack(4, 2)[0]), 0); // 25点 → 25
+  assert.ok(Math.abs(b.players[0].pool + b.pending.length * ATTACK.perDie - 38.5) < 1e-9);
+});
+
+test('攻撃ダイスは3個に1個が、そのタイプの特殊ダイスになる', () => {
+  const b = vs(['iron', 'allround']);
+  b.players[0].pool = ATTACK.perDie * 6;
+  b.flushAttack(0);
+  assert.equal(b.pending.length, 6);
+  assert.equal(b.pending.filter((a) => a.kind === 'iron').length, 2);
+  const c = vs(['allround', 'allround']);
+  c.players[0].pool = ATTACK.perDie * 6;
+  c.flushAttack(0);
+  assert.equal(c.pending.filter((a) => a.kind).length, 0); // オールラウンドは普通のダイスだけ
+});
+
+test('氷ダイス: 押すとぶつかるまで滑り、目は変わらない', () => {
+  const b = vs();
+  const d = put(b, 1, 1, 4, 'ice');
+  put(b, 5, 1, 6);
+  place(b, 0, 0, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(d.x, 4); assert.equal(d.t, 4);
+});
+
+test('氷ダイス: 乗って転がそうとすると、乗ったまま滑る(自分のフィールドの端で止まる)', () => {
+  const b = vs();
+  const d = put(b, 1, 1, 4, 'ice');
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(d.x, 5); assert.equal(d.t, 4);
+  assert.equal(b.players[0].x, 5);
+});
+
+test('ゆうれいダイス: 上には乗れない・押せない', () => {
+  const b = vs();
+  put(b, 1, 1, 3, 'ghost');
+  place(b, 0, 0, 1);
+  assert.equal(b.move(0, 'E'), false);
+  put(b, 2, 1, 6, 'iron');
+  place(b, 0, 2, 1);
+  assert.equal(b.move(0, 'W'), false); // 隣の高さが同じでも、ゆうれいには歩いて移れない
+});
+
+test('ゆうれいダイス: 転がしてきたダイスと場所が入れ替わる', () => {
+  const b = vs();
+  const g = put(b, 2, 1, 3, 'ghost');
+  const d = put(b, 1, 1, 5);
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(d.x, 2); assert.equal(g.x, 1);
+  assert.equal(b.players[0].x, 2);
+});
+
+test('ゆうれいダイス: 押してきたダイスとも入れ替わる', () => {
+  const b = vs();
+  const g = put(b, 2, 1, 3, 'ghost');
+  const d = put(b, 1, 1, 5);
+  place(b, 0, 0, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(d.x, 2); assert.equal(g.x, 1);
+});
+
+test('鉄ダイス: 転がせない・押せない・持ち上げられない(上には乗れる)', () => {
+  const b = vs();
+  const d = put(b, 1, 1, 3, 'iron');
+  place(b, 0, 0, 1);
+  assert.equal(b.move(0, 'E'), false);
+  b.players[0].dir = 'E';
+  assert.equal(b.lift(0), false);
+  place(b, 0, 1, 1);
+  b.move(0, 'E'); // 乗っていても転がらず、床に降りる
+  assert.equal(d.x, 1);
+  assert.equal(b.players[0].x, 2);
+});
+
+test('磁石ダイス: 鉄ダイスにくっついていると動かない', () => {
+  const b = vs();
+  const m = put(b, 1, 1, 3, 'magnet');
+  place(b, 0, 0, 1);
+  put(b, 1, 2, 6, 'iron');
+  assert.equal(b.move(0, 'E'), false);
+  b.removeDie(b.die(b.stack(1, 2)[0]));
+  assert.ok(b.move(0, 'E'));
+  assert.equal(m.x, 2);
+});
+
+test('鉄ダイスが落ちてきて潰されると気絶し、そのあいだ動けない', () => {
+  const b = vs();
+  place(b, 0, 2, 2);
+  const d = { id: b.nextId++, x: 2, z: 2, t: 3, n: 1, e: 2, state: 'falling', h: 1, y: 1, vy: 0, chain: 0, owner: null, anim: null, kind: 'iron' };
+  b.dice.set(d.id, d);
+  run(b, 0.5);
+  assert.ok(b.players[0].stun > 0);
+  assert.equal(b.move(0, 'E'), false);
+  assert.equal(b.topHeight(2, 2), 1); // 鉄の上に押し上げられている
+  run(b, STUN_TIME);
+  assert.ok(b.move(0, 'E'));
+});
+
+test('ジャンプ: 床から1段上のダイスへ跳び乗れる(歩きでは乗れない)', () => {
+  const b = vs();
+  put(b, 1, 1, 3);
+  place(b, 0, 0, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(b.players[0].x, 1);
+  run(b, 1);
+  // 2段の上へも1段分なら跳べる
+  put(b, 2, 1, 6); put(b, 2, 1, 6);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(b.players[0].x, 2);
+  run(b, 1);
+  assert.equal(b.topHeight(2, 1), 2);
+});
+
+test('ダイスといっしょにジャンプ: 隣のダイスの上に積める', () => {
+  const b = vs();
+  const s = put(b, 1, 1, 3);
+  const t = put(b, 2, 1, 6);
+  place(b, 0, 1, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(s.x, 2);
+  assert.equal(b.levelOf(s), 1);
+  assert.equal(s.t, 3); // 目は変わらない
+  assert.equal(b.players[0].x, 2);
+  run(b, 1);
+  assert.equal(b.topHeight(2, 1), 2);
+});
+
+test('持ち上げ → 置く(目はそのまま)', () => {
+  const b = vs();
+  const d = put(b, 1, 1, 4);
+  place(b, 0, 0, 1);
+  b.players[0].dir = 'E';
+  assert.ok(b.lift(0));
+  assert.equal(b.stack(1, 1).length, 0);
+  assert.equal(d.state, 'carried');
+  run(b, 0.3);
+  assert.ok(b.move(0, 'N')); // 北の(0,0)に置く
+  assert.equal(d.x, 0); assert.equal(d.z, 0); assert.equal(d.t, 4);
+  assert.equal(d.state, 'idle');
+  assert.equal(b.players[0].x, 0); assert.equal(b.players[0].z, 1); // 自分は動かない
+});
+
+test('持ち上げ → 投げる(3マス先まで飛び、着地する)', () => {
+  const b = vs();
+  const d = put(b, 1, 1, 4);
+  place(b, 0, 0, 1);
+  b.players[0].dir = 'E';
+  b.lift(0);
+  run(b, 0.3);
+  assert.ok(b.lift(0));
+  assert.equal(d.x, 3);
+  run(b, 1.5);
+  assert.equal(d.state, 'idle');
+  assert.equal(b.stack(3, 1)[0], d.id);
+});
+
+test('投げたダイスは境界の向こうへも飛ばせる', () => {
+  const b = vs();
+  const d = put(b, 4, 1, 4);
+  place(b, 0, 3, 1);
+  b.players[0].dir = 'E';
+  b.lift(0);
+  run(b, 0.3);
+  assert.ok(b.lift(0));
+  assert.equal(d.x, 6);
+  assert.equal(b.region(d.x, d.z), 1);
+});
+
+test('スナップショットに特殊ダイス・持っているダイス・気絶が入る', () => {
+  const b = vs(['ghost', 'iron']);
+  put(b, 1, 1, 4, 'ghost'); put(b, 2, 2, 5, 'iron');
+  const d = put(b, 1, 3, 6, 'magnet');
+  place(b, 0, 0, 3); b.players[0].dir = 'E'; b.lift(0);
+  b.players[1].stun = 2;
+  const c = Board.fromSnapshot(JSON.parse(JSON.stringify(b.snapshot())));
+  assert.equal(c.die(b.stack(1, 1)[0]).kind, 'ghost');
+  assert.equal(c.die(d.id).state, 'carried');
+  assert.equal(c.die(d.id).carrier, 0);
+  assert.equal(c.players[0].carry, d.id);
+  assert.equal(c.players[1].stun, 2);
+  assert.equal(c.players[0].type, 'ghost');
+});
+
+console.log(`\n${passed} tests passed`);

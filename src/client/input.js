@@ -5,6 +5,8 @@ export const ACTIONS = [
   ['down', '移動 下(画面の左下)'],
   ['left', '移動 左(画面の左上)'],
   ['right', '移動 右(画面の右下)'],
+  ['jump', 'ジャンプ(方向を押しながらで、その方向へ)'],
+  ['lift', '持ち上げ・投げる(持ったまま方向で置く)'],
   ['camL', '視点 左回転'],
   ['camR', '視点 右回転'],
   ['confirm', '決定・スタート'],
@@ -13,23 +15,26 @@ export const ACTIONS = [
   ['back', '戻る・閉じる(メニュー)'],
 ];
 const DIR_ACTIONS = ['up', 'down', 'left', 'right'];
+const MENU_ACTIONS = ['confirm', 'back'];
 
 // 各操作に2つまで割り当てられる
 export const DEFAULT_BINDINGS = {
   key: {
     up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
+    jump: ['Space', 'KeyJ'], lift: ['KeyK', 'ShiftLeft'],
     camL: ['KeyQ', null], camR: ['KeyE', null], confirm: ['Enter', 'Space'], pause: ['KeyP', null], restart: ['KeyR', null],
     back: ['Escape', 'Backspace'],
   },
   // b = ボタン番号、a = スティックの軸(標準配置のコントローラー)
   pad: {
     up: ['b12', 'a1-'], down: ['b13', 'a1+'], left: ['b14', 'a0-'], right: ['b15', 'a0+'],
+    jump: ['b2', null], lift: ['b1', null],
     camL: ['b4', null], camR: ['b5', null], confirm: ['b1', null], pause: ['b9', null], restart: ['b8', null],
     back: ['b0', 'b3'],
   },
 };
 
-const STORAGE_KEY = 'dice-roll-battle.bindings.v2';
+const STORAGE_KEY = 'dice-roll-battle.bindings.v3';
 export { DIR_ACTIONS };
 const AXIS_ON = 0.5;
 
@@ -90,8 +95,14 @@ export class Input {
   finishCapture(code) {
     const { device, action, slot, done } = this.capture;
     this.capture = null;
-    // 同じキーがほかの操作に入っていたら外す(二重割り当て防止)
-    for (const [a] of ACTIONS) this.bindings[device][a] = this.bindings[device][a].map((c) => (c === code ? null : c));
+    // 同じキーがほかの操作に入っていたら外す(二重割り当て防止)。
+    // ただし「メニュー用(決定・戻る)」と「ゲーム中用(ジャンプなど)」は場面が違うので、同じキーを使ってよい
+    const group = (a) => (DIR_ACTIONS.includes(a) ? 'dir' : MENU_ACTIONS.includes(a) ? 'menu' : 'game');
+    const g = group(action);
+    for (const [a] of ACTIONS) {
+      if (a !== action && g !== 'dir' && group(a) !== 'dir' && group(a) !== g) continue;
+      this.bindings[device][a] = this.bindings[device][a].map((c) => (c === code ? null : c));
+    }
     this.bindings[device][action][slot] = code;
     this.save();
     done?.(true);

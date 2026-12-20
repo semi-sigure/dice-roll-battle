@@ -114,7 +114,8 @@ test('スコア20点ごとに、時計回りで次の人へダイスが降る', 
   b.settle(b.die(b.stack(4, 2)[0]), 0);
   assert.equal(b.pending.length, 2);
   assert.ok(b.pending.every((a) => a.to === 1));
-  assert.equal(b.players[0].pool, 41 - 2 * ATTACK.perDie);
+  // オールラウンドは得意目が「全部」なので攻撃は1.2倍に数える
+  assert.ok(Math.abs(b.players[0].pool - (41 * 1.2 - 2 * ATTACK.perDie)) < 1e-9);
   run(b, 3);
   const inRegion1 = [...b.dice.values()].filter((d) => b.region(d.x, d.z) === 1 && d.state === 'idle');
   assert.equal(inRegion1.length, 2);

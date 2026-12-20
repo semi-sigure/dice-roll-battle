@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { Board, vsRegions, vsSize } from '../src/shared/field.js';
+import { Board, vsRegions, vsSize, TYPES, TYPE_KEYS } from '../src/shared/field.js';
 import { MEMBERS, memberById } from '../src/shared/members.js';
 import { Cpu, CPU_LEVELS } from '../src/shared/cpu.js';
 
@@ -41,7 +41,7 @@ const server = http.createServer((req, res) => {
 const room = {
   phase: 'lobby', // lobby | countdown | playing | roundEnd | matchEnd
   // メンバーごとの状態。ws が null なら未接続
-  seats: new Map(MEMBERS.map((m) => [m.id, { id: m.id, ws: null, joined: false, cpu: null, brain: null, wins: 0, slot: -1, held: null, queued: null }])),
+  seats: new Map(MEMBERS.map((m) => [m.id, { id: m.id, ws: null, joined: false, cpu: null, brain: null, wins: 0, slot: -1, held: null, queued: null, act: null, type: 'allround', roundType: 'allround' }])),
   players: [], // この試合の参加者の id
   board: null,
   timer: null,
@@ -62,7 +62,7 @@ function lobbyInfo() {
     t: 'lobby', phase: room.phase, round: room.round,
     members: MEMBERS.map((m) => {
       const s = room.seats.get(m.id);
-      return { id: m.id, online: !!s.ws, joined: s.joined, cpu: s.cpu, playing: room.players.includes(m.id), wins: s.wins };
+      return { id: m.id, online: !!s.ws, joined: s.joined, cpu: s.cpu, type: s.type, playing: room.players.includes(m.id), wins: s.wins };
     }),
   };
 }
@@ -131,7 +131,7 @@ function shuffle(a) {
 function roundInfo() {
   return {
     t: 'round', round: room.round,
-    players: room.players.map((id) => ({ id, slot: room.seats.get(id).slot, wins: room.seats.get(id).wins })),
+    players: room.players.map((id) => ({ id, slot: room.seats.get(id).slot, wins: room.seats.get(id).wins, type: room.seats.get(id).roundType })),
   };
 }
 
@@ -139,10 +139,16 @@ function startRound() {
   room.round++;
   // 席(隣り合う相手)はラウンドごとにランダム
   const order = shuffle([...room.players]);
-  for (const s of room.seats.values()) { s.slot = -1; s.held = null; s.queued = null; s.brain = s.cpu ? new Cpu(s.cpu) : null; }
+  for (const s of room.seats.values()) {
+    s.slot = -1; s.held = null; s.queued = null; s.act = null;
+    s.brain = s.cpu ? new Cpu(s.cpu) : null;
+    // CPUのタイプはラウンドごとにランダム
+    s.roundType = s.cpu ? TYPE_KEYS[Math.floor(Math.random() * TYPE_KEYS.length)] : s.type;
+  }
   order.forEach((id, i) => { room.seats.get(id).slot = i; });
   const n = order.length;
-  room.board = new Board({ seed: (Math.random() * 2 ** 32) >>> 0, ...vsSize(n), regions: vsRegions(n), initialDice: 8 });
+  const types = order.map((id) => room.seats.get(id).roundType);
+  room.board = new Board({ seed: (Math.random() * 2 ** 32) >>> 0, ...vsSize(n), regions: vsRegions(n), initialDice: 8, types });
   room.phase = 'countdown';
   room.countdown = COUNTDOWN;
   room.tickCount = 0;
@@ -165,6 +171,13 @@ function tick() {
       const p = b.players[s.slot];
       if (!p || !p.alive) continue;
       if (s.brain) { const d = s.brain.think(b, s.slot, TICK); if (d) s.queued = d; }
+      // ジャンプ・持ち上げ(押した瞬間の1回)
+      if (s.act && b.canAct(s.slot)) {
+        if (s.act.a === 'jump') b.jump(s.slot, s.act.d);
+        else if (s.act.a === 'lift') b.lift(s.slot);
+        s.act = null;
+        continue;
+      }
       const dir = s.queued || s.held;
       if (dir && b.canAct(s.slot)) { b.move(s.slot, dir); s.queued = null; }
     }
@@ -243,6 +256,18 @@ wss.on('connection', (ws) => {
         // 来ていないメンバーをCPUにする/やめる(入室している人ならだれでも)
         if (!seat || inMatch()) return;
         setCpu(String(msg.id), msg.level || null);
+        break;
+      }
+      case 'type': {
+        // 自分のタイプを選ぶ(ロビーで)
+        if (!seat || inMatch() || !TYPES[msg.type]) return;
+        seat.type = msg.type;
+        broadcast(lobbyInfo());
+        break;
+      }
+      case 'act': {
+        if (!seat || (msg.a !== 'jump' && msg.a !== 'lift')) return;
+        seat.act = { a: msg.a, d: DIRS.has(msg.d) ? msg.d : null };
         break;
       }
       case 'hold': {
