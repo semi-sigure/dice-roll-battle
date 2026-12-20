@@ -240,7 +240,7 @@ test('透明なせり上がりの上にダイスを転がして乗せると出�
 test('実体化したときにプレイヤーが立っていると持ち上がる', () => {
   const f = emptyField();
   const g = f.addGhost(1, 0);
-  g.h = 0.45;
+  g.h = 0.25;
   f.player.x = 1; f.player.z = 0;
   run(f, TIMING.rise);
   assert.equal(g.state, 'idle');
