@@ -517,7 +517,7 @@ export class Board {
       if (d.y > 0) return;
       // ジャンボは着地したマスのダイスを押しつぶす
       for (const [x, z] of this.footprint(d)) {
-        for (const id of [...this.stack(x, z)]) this.removeDie(this.die(id));
+        for (const id of [...this.stack(x, z)]) { const o = this.die(id); if (o) this.removeDie(o); }
         for (const g of [...this.dice.values()]) if (g.state === 'ghost' && g.x === x && g.z === z) this.dice.delete(g.id);
         this.warnings = this.warnings.filter((w) => !(w.x === x && w.z === z));
         this.stack(x, z).push(d.id, d.id);
@@ -674,6 +674,37 @@ export class Board {
     p.pool += pts;
     this.events.push({ type: 'score', pts, value, links, chain, player: pi });
     this.flushAttack(pi); // チェインの途中でも攻撃
+  }
+
+  // ---------- CPUの先読み用 ----------
+  // 盤面のコピー(先読みで動かしても元の盤面は変わらない)
+  clone() {
+    const b = Object.create(Board.prototype);
+    b.rng = makeRng(12345);
+    b.width = this.width; b.depth = this.depth; b.loseRule = this.loseRule;
+    b.regions = this.regions.map((r) => ({ ...r }));
+    b.regionOf = this.regionOf;
+    b.cells = this.cells.map((c) => c.slice());
+    b.dice = new Map();
+    for (const [id, d] of this.dice) b.dice.set(id, d.anim ? { ...d, anim: { ...d.anim } } : { ...d });
+    b.nextId = this.nextId; b.time = this.time;
+    b.warnings = this.warnings.map((w) => ({ ...w }));
+    b.pending = []; b.events = [];
+    b.players = this.players.map((p) => ({ ...p, action: null }));
+    return b;
+  }
+
+  // 1手を一瞬で動かし、転がり・押しの結果(消える判定)まで進める
+  simMove(pi, dir) {
+    if (!this.move(pi, dir)) return false;
+    this.players[pi].action = null;
+    for (const d of this.dice.values()) {
+      if (!d.anim) continue;
+      const by = d.anim.by;
+      d.anim = null;
+      this.settle(d, by);
+    }
+    return true;
   }
 
   footDie(pi = 0) {

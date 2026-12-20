@@ -56,6 +56,21 @@
   </div>
 </div>
 
+<div id="practice" class="overlay hidden">
+  <div class="card wide">
+    <h1>ひとりで練習</h1>
+    <div class="btns"><button id="soloBtn">スコアアタック(6×6・ひとり)</button></div>
+    <div class="or">または CPUと対戦</div>
+    <p class="keys">自分のキャラ</p>
+    <div class="opts" id="pSelf"></div>
+    <p class="keys">CPUの人数</p>
+    <div class="opts" id="pCount"></div>
+    <p class="keys">CPUの強さ</p>
+    <div class="opts" id="pLevel"></div>
+    <div class="btns" style="margin-top:16px"><button id="vsCpuBtn">CPUと対戦スタート</button><button class="sub" id="practiceBack">戻る</button></div>
+  </div>
+</div>
+
 <div id="online" class="overlay hidden">
   <div class="card wide">
     <h1>だれでプレイする?</h1>
@@ -70,7 +85,7 @@
   <div class="card wide">
     <h1>ロビー</h1>
     <div id="lobbyList" class="memberpick"></div>
-    <p class="keys">2人以上そろったら、だれでもスタートできます。席(隣り合う相手)はラウンドごとにランダム</p>
+    <p class="keys">来ていない人の枠は、強さを選ぶとCPUが代わりに入ります。2人以上(CPU含む)そろったら、だれでもスタートできます。席(隣り合う相手)はラウンドごとにランダム</p>
     <p class="msg" id="lobbyMsg"></p>
     <div class="btns"><button id="startMatchBtn">スタート</button><button class="sub" id="leaveBtn">退出</button></div>
   </div>
@@ -81,7 +96,7 @@
     <h1 id="resultTitle"></h1>
     <div id="resultList" class="memberpick"></div>
     <p class="keys" id="resultNote"></p>
-    <div class="btns" id="resultBtns"><button id="resultOk">ロビーへ</button></div>
+    <div class="btns" id="resultBtns"><button id="resultOk">ロビーへ</button><button class="sub" id="resultTitleBtn">タイトルへ</button></div>
   </div>
 </div>
 

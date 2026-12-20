@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Board, vsRegions, VS_W, VS_D } from '../src/shared/field.js';
 import { MEMBERS, memberById } from '../src/shared/members.js';
+import { Cpu, CPU_LEVELS } from '../src/shared/cpu.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 8080;
@@ -40,7 +41,7 @@ const server = http.createServer((req, res) => {
 const room = {
   phase: 'lobby', // lobby | countdown | playing | roundEnd | matchEnd
   // メンバーごとの状態。ws が null なら未接続
-  seats: new Map(MEMBERS.map((m) => [m.id, { id: m.id, ws: null, joined: false, wins: 0, slot: -1, held: null, queued: null }])),
+  seats: new Map(MEMBERS.map((m) => [m.id, { id: m.id, ws: null, joined: false, cpu: null, brain: null, wins: 0, slot: -1, held: null, queued: null }])),
   players: [], // この試合の参加者の id
   board: null,
   timer: null,
@@ -61,7 +62,7 @@ function lobbyInfo() {
     t: 'lobby', phase: room.phase, round: room.round,
     members: MEMBERS.map((m) => {
       const s = room.seats.get(m.id);
-      return { id: m.id, online: !!s.ws, joined: s.joined, playing: room.players.includes(m.id), wins: s.wins };
+      return { id: m.id, online: !!s.ws, joined: s.joined, cpu: s.cpu, playing: room.players.includes(m.id), wins: s.wins };
     }),
   };
 }
@@ -73,6 +74,8 @@ function pick(ws, id) {
   if (!s) return;
   if (s.ws && s.ws !== ws) return send(ws, { t: 'error', msg: `${memberById(id).name} はもう入室しています` });
   if (inMatch() && !room.players.includes(id)) return send(ws, { t: 'error', msg: '対戦中です。終わるまで観戦して待ってください' });
+  if (s.cpu && inMatch()) return send(ws, { t: 'error', msg: `${memberById(id).name} は今CPUが操作しています。試合が終わるまで待ってください` });
+  s.cpu = null; s.brain = null; // CPUの枠に本人が来たら交代
   if (ws.memberId && ws.memberId !== id) release(ws);
   room.watchers.delete(ws);
   s.ws = ws;
@@ -105,6 +108,14 @@ function release(ws) {
 
 function stop() { if (room.timer) clearInterval(room.timer); room.timer = null; }
 
+function setCpu(id, level) {
+  const s = room.seats.get(id);
+  if (!s || s.ws) return;
+  if (level && CPU_LEVELS[level]) { s.cpu = level; s.joined = true; }
+  else { s.cpu = null; s.joined = false; }
+  broadcast(lobbyInfo());
+}
+
 function startMatch() {
   room.players = MEMBERS.filter((m) => room.seats.get(m.id).joined).map((m) => m.id);
   for (const s of room.seats.values()) s.wins = 0;
@@ -128,7 +139,7 @@ function startRound() {
   room.round++;
   // 席(隣り合う相手)はラウンドごとにランダム
   const order = shuffle([...room.players]);
-  for (const s of room.seats.values()) { s.slot = -1; s.held = null; s.queued = null; }
+  for (const s of room.seats.values()) { s.slot = -1; s.held = null; s.queued = null; s.brain = s.cpu ? new Cpu(s.cpu) : null; }
   order.forEach((id, i) => { room.seats.get(id).slot = i; });
   const n = order.length;
   room.board = new Board({ seed: (Math.random() * 2 ** 32) >>> 0, width: VS_W * 2, depth: n > 2 ? VS_D * 2 : VS_D, regions: vsRegions(n), initialDice: 8 });
@@ -153,6 +164,7 @@ function tick() {
       const s = room.seats.get(id);
       const p = b.players[s.slot];
       if (!p || !p.alive) continue;
+      if (s.brain) { const d = s.brain.think(b, s.slot, TICK); if (d) s.queued = d; }
       const dir = s.queued || s.held;
       if (dir && b.canAct(s.slot)) { b.move(s.slot, dir); s.queued = null; }
     }
@@ -181,7 +193,7 @@ function endRound(winnerSlot) {
     room.phase = 'matchEnd';
     stop();
     broadcast(result);
-    for (const s of room.seats.values()) if (!s.ws) s.joined = false; // 抜けたままの人はロビーでは退出扱い
+    for (const s of room.seats.values()) if (!s.ws && !s.cpu) s.joined = false; // 抜けたままの人はロビーでは退出扱い
     broadcast(lobbyInfo());
   } else {
     room.phase = 'roundEnd';
@@ -195,7 +207,7 @@ function toLobby() {
   room.phase = 'lobby';
   room.players = [];
   room.board = null;
-  for (const s of room.seats.values()) { s.slot = -1; if (!s.ws) s.joined = false; }
+  for (const s of room.seats.values()) { s.slot = -1; s.brain = null; if (!s.ws && !s.cpu) s.joined = false; }
   broadcast(lobbyInfo());
 }
 
@@ -225,6 +237,12 @@ wss.on('connection', (ws) => {
         const joined = [...room.seats.values()].filter((s) => s.joined).length;
         if (joined < 2) return send(ws, { t: 'error', msg: '2人以上そろったら始められます' });
         startMatch();
+        break;
+      }
+      case 'cpu': {
+        // 来ていないメンバーをCPUにする/やめる(入室している人ならだれでも)
+        if (!seat || inMatch()) return;
+        setCpu(String(msg.id), msg.level || null);
         break;
       }
       case 'hold': {

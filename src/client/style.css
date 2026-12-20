@@ -92,3 +92,13 @@ button.mcard:disabled { opacity: 0.45; cursor: default; }
 .mcard.win { border-color: #ffeb6b; box-shadow: 0 0 20px rgba(255, 235, 107, 0.5); }
 .mcard .stars { color: #ffeb6b; letter-spacing: 2px; }
 .roster .face { width: 26px; height: 26px; object-fit: contain; flex: none; }
+
+.opts { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 8px; }
+.opts button { font-size: 15px; padding: 8px 18px; background: #2f2866; color: #fff; }
+.opts button.sel { background: #ffeb6b; color: #221d4d; }
+.opts button img { width: 34px; height: 34px; object-fit: contain; vertical-align: middle; margin-right: 6px; }
+.lcard { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.cpubtns { display: flex; gap: 4px; }
+.cpubtns button { font-size: 11px; padding: 4px 8px; background: #2f2866; color: #fff; border: 1px solid #4a3f99; }
+.cpubtns button.sel { background: #ffeb6b; color: #221d4d; }
+.mcard.cpu { border-style: dashed; }

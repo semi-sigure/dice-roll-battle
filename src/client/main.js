@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Field, Board, DIRS, TIMING } from '../shared/field.js';
+import { Field, Board, DIRS, TIMING, vsRegions } from '../shared/field.js';
 import { Input, ACTIONS, DIR_ACTIONS, bindingLabel } from './input.js';
 import { Net } from './net.js';
 import { MEMBERS, memberById, memberImg } from '../shared/members.js';
+import { Cpu, CPU_LEVELS } from '../shared/cpu.js';
 
 const PLAYER_COLORS = ['#ff8a3d', '#4fb3ff', '#6fdc7a', '#ff6fb5'];
 const REGION_TINTS = [['#6a4fa8', '#5a4196'], ['#43589e', '#384b8c'], ['#3f6c79', '#355d69'], ['#7a4a8a', '#6a3d79']];
@@ -88,7 +89,8 @@ const wx = (x) => x - (W - 1) / 2;
 const wz = (z) => z - (D - 1) / 2;
 
 function slotColor(i) {
-  if (mode === 'online') { const r = roster.find((x) => x.slot === i); if (r) return memberById(r.id).color; }
+  const r = roster.find((x) => x.slot === i);
+  if (r) return memberById(r.id).color;
   return PLAYER_COLORS[i];
 }
 
@@ -171,7 +173,7 @@ function faceTexture(id) {
 // ラウンドの席に合わせて、キャラの色と顔を変える
 function dressPlayers() {
   playerMeshes.forEach((mesh, i) => {
-    const r = mode === 'online' ? roster.find((x) => x.slot === i) : null;
+    const r = roster.find((x) => x.slot === i);
     mesh.userData.bodyMat.color.set(slotColor(i));
     const f = mesh.userData.face;
     if (r) { f.material.map = faceTexture(r.id); f.material.needsUpdate = true; f.visible = true; }
@@ -419,7 +421,7 @@ const $ = (id) => document.getElementById(id);
 const footCtx = $('footDie').getContext('2d');
 let lastFoot = -1;
 function updateHud(board) {
-  if (mode === 'online') updateRoster(board);
+  if (roster.length) updateRoster(board);
   const p = board.players[me];
   for (const c of ['score', 'stats', 'foot']) document.querySelector(`.panel.${c}`).style.display = p ? '' : 'none';
   if (!p) return;
@@ -441,6 +443,7 @@ function updateHud(board) {
   }
 }
 
+function displayName(id, cpu) { return memberById(id).name + (cpu ? '(CPU)' : ''); }
 function nameOf(slot) { return roster.find((r) => r.slot === slot)?.name ?? `P${slot + 1}`; }
 
 let rosterKey = '';
@@ -491,10 +494,10 @@ function handleEvents(list) {
         else if (e.from === me) popup(`ジャンボ → ${nameOf(e.to)}`, 'happy');
         break;
       case 'out':
-        if (mode === 'online') popup(e.player === me ? '脱落…' : `${nameOf(e.player)} 脱落`, e.player === me ? 'danger' : 'small');
+        if (roster.length) popup(e.player === me ? '脱落…' : `${nameOf(e.player)} 脱落`, e.player === me ? 'danger' : 'small');
         if (e.player === me && mode === 'online') $('spectate').classList.remove('hidden');
         break;
-      case 'gameover': if (mode === 'practice') showPracticeOver(); break;
+      case 'gameover': if (mode === 'practice' && !practiceCfg) showPracticeOver(); break;
     }
   }
 }
@@ -510,7 +513,7 @@ function showPracticeOver() {
 }
 
 // ---------- 画面の切り替え ----------
-const OVERLAYS = ['title', 'online', 'lobby', 'result', 'gameover', 'pause', 'settings'];
+const OVERLAYS = ['title', 'practice', 'online', 'lobby', 'result', 'gameover', 'pause', 'settings'];
 function show(id) {
   for (const o of OVERLAYS) if (o !== 'settings') $(o).classList.toggle('hidden', o !== id);
   setFocus(null);
@@ -546,22 +549,76 @@ function setBoard(b) {
   $('hud').classList.remove('hidden');
 }
 
-function startPractice() {
+let practiceCfg = null; // null = ひとり(スコアアタック)。{ self, count, level } = CPU対戦
+let cpus = [];
+const PRACTICE_KEY = 'dice-roll-battle.practice';
+let pSel = { self: 'yoshiki', count: 3, level: 'normal' };
+try { Object.assign(pSel, JSON.parse(localStorage.getItem(PRACTICE_KEY) || '{}')); } catch { /* */ }
+
+function renderPracticeSetup() {
+  const opt = (key, val, html) => `<button data-k="${key}" data-v="${val}" class="${String(pSel[key]) === String(val) ? 'sel' : ''}">${html}</button>`;
+  $('pSelf').innerHTML = MEMBERS.map((m) => opt('self', m.id, `<img src="${memberImg(m.id)}" alt="">${esc(m.name)}`)).join('');
+  $('pCount').innerHTML = [1, 2, 3].map((n) => opt('count', n, `${n}人`)).join('');
+  $('pLevel').innerHTML = Object.entries(CPU_LEVELS).map(([k, v]) => opt('level', k, v.label)).join('');
+  document.querySelectorAll('#practice .opts button').forEach((b) => b.addEventListener('click', () => {
+    pSel[b.dataset.k] = b.dataset.k === 'count' ? Number(b.dataset.v) : b.dataset.v;
+    try { localStorage.setItem(PRACTICE_KEY, JSON.stringify(pSel)); } catch { /* */ }
+    const keep = `#practice [data-k="${b.dataset.k}"][data-v="${b.dataset.v}"]`;
+    renderPracticeSetup();
+    setFocus(document.querySelector(keep));
+  }));
+}
+
+function startPractice(cfg = practiceCfg) {
   leaveOnline();
   clearDice(); clearWarnings();
+  practiceCfg = cfg;
   mode = 'practice';
-  me = 0;
   board = null;
   floorKey = '';
+  if (!cfg) {
+    me = 0;
+    roster = [];
+    cpus = [];
+    setBoard(new Field({ seed: (Math.random() * 2 ** 32) >>> 0 }));
+    $('roster').classList.add('hidden');
+  } else {
+    // 自分 + CPU。CPUは自分以外のメンバーから選び、席はランダム
+    const others = MEMBERS.filter((m) => m.id !== cfg.self).sort(() => Math.random() - 0.5).slice(0, cfg.count);
+    const ids = [cfg.self, ...others.map((m) => m.id)].sort(() => Math.random() - 0.5);
+    roster = ids.map((id, slot) => ({ id, slot, wins: 0, cpu: id !== cfg.self, name: displayName(id, id !== cfg.self) }));
+    me = ids.indexOf(cfg.self);
+    cpus = ids.map((id) => (id === cfg.self ? null : new Cpu(cfg.level)));
+    const n = ids.length;
+    setBoard(new Board({ seed: (Math.random() * 2 ** 32) >>> 0, width: 12, depth: n > 2 ? 8 : 4, regions: vsRegions(n), initialDice: 8 }));
+    rosterKey = '';
+    $('roster').classList.remove('hidden');
+  }
   dressPlayers();
-  setBoard(new Field({ seed: (Math.random() * 2 ** 32) >>> 0 }));
-  $('roster').classList.add('hidden');
   $('spectate').classList.add('hidden');
   paused = false;
   lastFoot = -1;
   $('popups').innerHTML = '';
   hideAll();
   document.activeElement?.blur?.();
+}
+
+function showPracticeVsResult() {
+  const alive = board.players.filter((p) => p.alive);
+  const won = board.players[me].alive && alive.length === 1;
+  const rank = won ? 1 : alive.length + 1;
+  $('resultTitle').textContent = won ? '勝ち!' : `負け… ${rank}位`;
+  $('resultList').innerHTML = roster.map((r) => {
+    const p = board.players[r.slot];
+    const m = memberById(r.id);
+    const mood = p.alive ? 'high' : 'low';
+    return `<div class="mcard ${p.alive && alive.length === 1 ? 'win' : ''}" style="--c:${m.color}"><img src="${memberImg(r.id, mood)}" alt=""><b>${esc(r.name)}</b><small>${p.score}点</small></div>`;
+  }).join('');
+  $('resultNote').textContent = '';
+  $('resultBtns').style.display = '';
+  $('resultOk').textContent = 'もう一度';
+  $('resultTitleBtn').style.display = '';
+  show('result');
 }
 
 function toTitle() {
@@ -611,8 +668,8 @@ function renderPick() {
   $('memberPick').innerHTML = ms.map((x) => {
     const m = memberById(x.id);
     const taken = x.online && x.id !== myId;
-    const blocked = !lobby || taken || (match && !x.playing);
-    const st = !lobby ? '…' : taken ? '入室中' : match ? (x.playing ? '対戦中(戻る)' : '観戦のみ') : 'ここを選ぶ';
+    const blocked = !lobby || taken || (match && (!x.playing || x.cpu));
+    const st = !lobby ? '…' : taken ? '入室中' : match ? (x.cpu ? 'CPUが操作中' : x.playing ? '対戦中(戻る)' : '観戦のみ') : x.cpu ? 'CPUと交代する' : 'ここを選ぶ';
     return `<button class="mcard" data-id="${x.id}" ${blocked ? 'disabled' : ''} style="--c:${m.color}"><img src="${memberImg(x.id)}" alt=""><b>${esc(m.name)}</b><small>${st}</small></button>`;
   }).join('');
   $('memberPick').querySelectorAll('button.mcard').forEach((b) => b.addEventListener('click', () => net.send({ t: 'pick', id: b.dataset.id })));
@@ -622,14 +679,27 @@ function renderLobby() {
   if (!lobby) return;
   $('lobbyList').innerHTML = lobby.members.map((x) => {
     const m = memberById(x.id);
-    const st = x.joined ? (x.id === myId ? 'あなた' : '入室中') : '未入室';
-    return `<div class="mcard ${x.joined ? 'on' : 'off'}" style="--c:${m.color}"><img src="${memberImg(x.id)}" alt=""><b>${esc(m.name)}</b><small>${st}</small></div>`;
+    const st = x.online ? (x.id === myId ? 'あなた' : '入室中') : x.cpu ? `CPU(${CPU_LEVELS[x.cpu].label})` : '未入室';
+    const cpuBtns = x.online ? '' : `<div class="cpubtns">${Object.entries(CPU_LEVELS).map(([k, v]) =>
+      `<button data-cpu="${x.id}" data-level="${x.cpu === k ? '' : k}" class="${x.cpu === k ? 'sel' : ''}">${v.label}</button>`).join('')}</div>`;
+    return `<div class="lcard"><div class="mcard ${x.joined ? 'on' : 'off'} ${x.cpu ? 'cpu' : ''}" style="--c:${m.color}"><img src="${memberImg(x.id)}" alt=""><b>${esc(m.name)}</b><small>${st}</small></div>${cpuBtns}</div>`;
   }).join('');
+  $('lobbyList').querySelectorAll('[data-cpu]').forEach((b) => b.addEventListener('click', () => {
+    const key = `[data-cpu="${b.dataset.cpu}"][data-level="${b.dataset.level}"]`;
+    net.send({ t: 'cpu', id: b.dataset.cpu, level: b.dataset.level || null });
+    pendingFocus = b.dataset.cpu;
+  }));
+  if (pendingFocus) {
+    const b = $('lobbyList').querySelector(`[data-cpu="${pendingFocus}"].sel`) || $('lobbyList').querySelector(`[data-cpu="${pendingFocus}"]`);
+    if (b && !$('lobby').classList.contains('hidden')) setFocus(b);
+    pendingFocus = null;
+  }
   const n = lobby.members.filter((x) => x.joined).length;
   $('startMatchBtn').disabled = n < 2;
   $('startMatchBtn').textContent = `スタート(${n}人)`;
   $('lobbyMsg').textContent = n < 2 ? '2人以上そろったらスタートできます' : '';
 }
+let pendingFocus = null;
 
 function leaveOnline() {
   if (net.connected) net.send({ t: 'leave' });
@@ -672,8 +742,9 @@ net.on('lobby', (m) => {
     if (!$('online').classList.contains('hidden') || !$('lobby').classList.contains('hidden')) show('lobby');
   }
 });
+function cpuOf(id) { return lobby?.members.find((x) => x.id === id)?.cpu ?? null; }
 net.on('round', (m) => {
-  roster = m.players.map((p) => ({ ...p, name: memberById(p.id).name }));
+  roster = m.players.map((p) => ({ ...p, name: displayName(p.id, cpuOf(p.id)) }));
   me = roster.find((p) => p.id === myId)?.slot ?? -1;
   mode = 'online';
   clearDice(); clearWarnings();
@@ -708,17 +779,19 @@ function bigText(text, ms) {
 }
 
 function showRoundResult(m, final) {
-  roster = m.players.map((p) => ({ ...p, name: memberById(p.id).name }));
+  roster = m.players.map((p) => ({ ...p, name: displayName(p.id, cpuOf(p.id)) }));
   const top = final ? m.champion : m.winner;
   const w = top ? memberById(top) : null;
   $('resultTitle').textContent = w ? (final ? `🏆 ${w.name} の優勝!` : `${w.name} の勝ち!`) : '引き分け';
   $('resultList').innerHTML = [...m.players].sort((a, b) => b.wins - a.wins || b.score - a.score).map((p) => {
     const mm = memberById(p.id);
     const mood = p.id === top ? 'high' : 'low';
-    return `<div class="mcard ${p.id === top ? 'win' : ''}" style="--c:${mm.color}"><img src="${memberImg(p.id, mood)}" alt=""><b>${esc(mm.name)}</b><span class="stars">${'★'.repeat(p.wins)}${'☆'.repeat(Math.max(0, 2 - p.wins))}</span></div>`;
+    return `<div class="mcard ${p.id === top ? 'win' : ''}" style="--c:${mm.color}"><img src="${memberImg(p.id, mood)}" alt=""><b>${esc(displayName(p.id, cpuOf(p.id)))}</b><span class="stars">${'★'.repeat(p.wins)}${'☆'.repeat(Math.max(0, 2 - p.wins))}</span></div>`;
   }).join('');
   $('resultNote').textContent = final ? '' : `第${m.round + 1}ラウンドがまもなく始まります(席はランダム)`;
   $('resultBtns').style.display = final ? '' : 'none';
+  $('resultOk').textContent = 'ロビーへ';
+  $('resultTitleBtn').style.display = 'none';
   $('spectate').classList.add('hidden');
   lastSentDir = null;
   show('result');
@@ -786,6 +859,8 @@ function backFrom(id) {
   if (id === 'settings') closeSettings();
   else if (id === 'pause') setPaused(false);
   else if (id === 'online') { leaveOnline(); show('title'); }
+  else if (id === 'practice') show('title');
+  else if (id === 'result' && mode === 'practice') toTitle();
   else if (id === 'lobby') { net.send({ t: 'leave' }); myId = null; show('online'); }
   else if (id === 'result' && $('resultBtns').style.display !== 'none') $('resultOk').click();
   else if (id === 'gameover') toTitle();
@@ -846,13 +921,17 @@ function closeSettings() {
 document.querySelectorAll('[data-open-settings]').forEach((b) => b.addEventListener('click', openSettings));
 $('closeSettings').addEventListener('click', closeSettings);
 $('resetBinds').addEventListener('click', () => { input.resetDefaults(); renderBindTable(); updateHelp(); setFocus($('resetBinds')); });
-$('practiceBtn').addEventListener('click', startPractice);
+$('practiceBtn').addEventListener('click', () => { renderPracticeSetup(); show('practice'); });
+$('soloBtn').addEventListener('click', () => startPractice(null));
+$('vsCpuBtn').addEventListener('click', () => startPractice({ ...pSel }));
+$('practiceBack').addEventListener('click', () => show('title'));
+$('resultTitleBtn').addEventListener('click', toTitle);
 $('onlineBtn').addEventListener('click', openOnline);
 $('onlineBack').addEventListener('click', () => { leaveOnline(); show('title'); });
 $('startMatchBtn').addEventListener('click', () => net.send({ t: 'start' }));
 $('leaveBtn').addEventListener('click', () => { net.send({ t: 'leave' }); myId = null; show('online'); renderPick(); });
-$('resultOk').addEventListener('click', () => { mode = 'none'; $('hud').classList.add('hidden'); clearDice(); clearWarnings(); if (myId) { renderLobby(); show('lobby'); } else { show('online'); renderPick(); } });
-$('retryBtn').addEventListener('click', startPractice);
+$('resultOk').addEventListener('click', () => { if (mode === 'practice') { startPractice(); return; } mode = 'none'; $('hud').classList.add('hidden'); clearDice(); clearWarnings(); if (myId) { renderLobby(); show('lobby'); } else { show('online'); renderPick(); } });
+$('retryBtn').addEventListener('click', () => startPractice());
 $('toTitleBtn').addEventListener('click', toTitle);
 $('resumeBtn').addEventListener('click', () => setPaused(false));
 $('quitBtn').addEventListener('click', toTitle);
@@ -883,12 +962,14 @@ function step(dt, nowSec) {
   updatePadStatus();
   const menuOpen = !!activeOverlay();
 
-  if (mode === 'practice' && board && !paused && !settingsOpen && !board.gameOver) {
+  if (mode === 'practice' && board && !paused && !settingsOpen && !board.gameOver && !(practiceCfg && !$('result').classList.contains('hidden'))) {
     const dir = input.heldDir();
-    if (dir && board.canAct(0)) board.move(0, screenToDir(dir));
+    if (dir && board.canAct(me)) board.move(me, screenToDir(dir));
+    cpus.forEach((c, pi) => { if (c && board.players[pi].alive) { const d = c.think(board, pi, dt); if (d) board.move(pi, d); } });
     board.update(dt);
     handleEvents(board.events);
     board.events.length = 0;
+    if (practiceCfg && (!board.players[me].alive || board.players.filter((p) => p.alive).length <= 1)) showPracticeVsResult();
   } else if (mode === 'online' && board) {
     board.visualUpdate(dt);
     const held = me >= 0 && !menuOpen && board.players[me]?.alive ? input.heldDir() : null;

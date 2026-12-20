@@ -256,4 +256,13 @@ test('スナップショットから同じ盤面が復元できる', () => {
   c.visualUpdate(0.1);
 });
 
+test('同じ場所にジャンボが2つ落ちても止まらない', () => {
+  const b = vs();
+  b.pending.push({ to: 0, delay: 0, jumbo: 2 }, { to: 0, delay: 0, jumbo: 3 });
+  b.update(0.01);
+  for (const d of b.dice.values()) if (d.jumbo) { d.x = 0; d.z = 0; }
+  run(b, 2);
+  assert.equal([...b.dice.values()].filter((d) => d.jumbo).length, 1);
+});
+
 console.log(`\n${passed} tests passed`);
