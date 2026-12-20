@@ -194,7 +194,7 @@ function updateDice(board, now) {
     if (d.jumbo) {
       m.material = materialsFor(d);
       m.quaternion.identity();
-      m.position.set(wx(d.x) + 0.5, (d.state === 'falling' ? d.y : 0) + 1, wz(d.z) + 0.5);
+      m.position.set(wx(d.x) + 0.5, d.state === 'falling' ? d.y + 1 : 2 * d.h - 1, wz(d.z) + 0.5);
       if (d.state === 'fading') m.scale.setScalar(Math.max(0.01, d.fade));
     } else if (d.anim && d.anim.type === 'roll') {
       const a = d.anim, f = a.from, dir = DIRS[a.dir];

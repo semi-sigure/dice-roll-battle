@@ -153,7 +153,7 @@ test('最初のハッピーワンで相手に2のジャンボダイス、消す�
   const nx = jumbo.x === 6 ? jumbo.x + 2 : jumbo.x - 1;
   const d = put(b, nx, jumbo.z, 2);
   b.settle(d, 1);
-  assert.equal(jumbo.state, 'fading');
+  assert.equal(jumbo.state, 'sinking');
   const next = b.pending.find((a) => a.jumbo);
   assert.equal(next.jumbo, 3);
   assert.equal(next.to, 2);
@@ -169,8 +169,65 @@ test('2段目のダイスもジャンボにつながる', () => {
   put(b, nx, j.z + 1, 5); put(b, nx, j.z + 1, 3);
   const u = put(b, nx, j.z, 3);
   b.settle(u, 0); // ジャンボ+2段目の3が2個 = 3個
-  assert.equal(j.state, 'fading');
+  assert.equal(j.state, 'sinking');
   assert.equal(u.state, 'fading');
+});
+
+function jumboAt(b, ri, v) {
+  b.dropJumbo(ri, v);
+  run(b, 2);
+  return [...b.dice.values()].find((d) => d.jumbo && d.t === v);
+}
+function besideJumbo(j) { return j.x + 2 < 6 ? j.x + 2 : j.x - 1; }
+
+test('スコア: 2のジャンボに通常の2を1個つなげて消すと 2×(8+1)=18点', () => {
+  const b = vs();
+  const j = jumboAt(b, 0, 2);
+  const before = b.players[0].score;
+  b.settle(put(b, besideJumbo(j), j.z, 2), 0);
+  assert.equal(b.players[0].score - before, 18);
+});
+
+test('バニッシュに必要な個数はジャンボも1個: 6のジャンボは通常4個では消えず、5個で消える', () => {
+  const b = vs();
+  const j = jumboAt(b, 0, 6);
+  const nx = besideJumbo(j);
+  const cells = [[nx, j.z], [nx, j.z + 1], [nx, j.z + 2 < 4 ? j.z + 2 : j.z - 1]];
+  // 縦に4個並べる(ジャンボの横2マス+その先)
+  const col = [];
+  for (let z = 0; z < 4; z++) col.push(put(b, nx, z, 6));
+  b.settle(col[3], 0);
+  assert.equal(j.state, 'idle');
+  const nx2 = nx + (nx > j.x ? 1 : -1);
+  const fifth = put(b, nx2, 0, 6);
+  b.settle(fifth, 0);
+  assert.equal(j.state, 'sinking');
+  assert.equal(b.players[0].score, 6 * (8 + 5) * 1);
+});
+
+test('沈みかけのジャンボ: 半分以上残っていれば1個でチェイン、半分以上沈むと6は2個必要', () => {
+  const b = vs();
+  const j = jumboAt(b, 0, 6);
+  for (let z = 0; z < 4; z++) put(b, besideJumbo(j), z, 6);
+  const nx2 = besideJumbo(j) + (besideJumbo(j) > j.x ? 1 : -1);
+  b.settle(put(b, nx2, 0, 6), 0);
+  run(b, TIMING.sink + 0.2); // 通常ダイスは沈みきり、ジャンボだけが残る
+  assert.equal(j.state, 'sinking');
+  j.h = 0.8; j.chain = 3; // 半分以上残っている状態にする
+  const one = put(b, besideJumbo(j), j.z, 6);
+  b.settle(one, 0);
+  assert.equal(one.state, 'sinking'); // 8+1 >= 6
+  assert.equal(one.chain, 4);
+  run(b, TIMING.sink + 0.2);
+  assert.ok(j.h <= 0.5);
+  assert.equal(j.chain, 1); // 半分以上沈んだ瞬間にチェイン数が1に戻る
+  const a = put(b, besideJumbo(j), j.z, 6);
+  b.settle(a, 0);
+  assert.equal(a.state, 'idle'); // 4+1 < 6
+  const c = put(b, besideJumbo(j), j.z + 1, 6);
+  b.settle(c, 0);
+  assert.equal(c.state, 'sinking'); // 4+2 >= 6
+  assert.equal(c.chain, 2);
 });
 
 test('スナッチ: 隣のフィールドで沈みかけのダイスにつなげると横取り', () => {

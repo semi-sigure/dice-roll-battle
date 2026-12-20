@@ -20,8 +20,11 @@ export const TIMING = {
   ghost: 0.3, // せり上がりのうち、透明(すり抜け・上に置ける)な割合
   sink: 6.0, // 1段目で消えたダイスが沈みきるまでの秒数
   fade: 0.6, // 2段目で消えたダイスが消えるまでの秒数
-  jumboFade: 1.2,
+  jumboSink: 12.0, // ジャンボダイス(2段分)が沈みきるまでの秒数
 };
+
+// ジャンボダイスのリンク数: 半分以上残っていれば8個分、半分以上沈むと4個分
+export const JUMBO_LINKS = { full: 8, half: 4 };
 
 export const ATTACK = { perDie: 20, maxPerSend: 12 };
 
@@ -150,7 +153,7 @@ export class Board {
     const s = this.stack(x, z);
     if (s.length === 0) return 0;
     const lower = this.die(s[0]);
-    if (lower.jumbo) return 2;
+    if (lower.jumbo) return 2 * lower.h;
     if (s.length === 1) return lower.h;
     return lower.h + this.die(s[1]).h;
   }
@@ -323,10 +326,14 @@ export class Board {
           d.h = Math.min(1, d.h + dt / TIMING.rise);
           if (d.h >= 1) { d.state = 'idle'; this.settle(d, null); }
           break;
-        case 'sinking':
-          d.h -= dt / TIMING.sink;
-          if (d.h <= 0) this.finishSink(d);
+        case 'sinking': {
+          const before = d.h;
+          d.h -= dt / (d.jumbo ? TIMING.jumboSink : TIMING.sink);
+          // 原作の仕様: ジャンボが半分以上沈んだ瞬間、内部のチェイン数が1に戻る
+          if (d.jumbo && before > 0.5 && d.h <= 0.5) d.chain = 1;
+          if (d.h <= 0) { if (d.jumbo) this.removeDie(d); else this.finishSink(d); }
           break;
+        }
         case 'fading':
           d.fade -= dt / (d.jumbo ? TIMING.jumboFade : TIMING.fade);
           if (d.fade <= 0) this.removeDie(d);
@@ -429,7 +436,7 @@ export class Board {
       upper.h = 1;
       upper.chain = chain + 1;
       upper.owner = owner;
-      const links = this.component(upper).length;
+      const links = this.linkCount(this.component(upper));
       this.addScore(owner, upper.t, links, upper.chain, 2, 1);
       this.events.push({ type: 'reserve', x, z, chain: upper.chain, player: owner });
     } else {
@@ -577,11 +584,18 @@ export class Board {
     return out;
   }
 
+  // リンク数(ジャンボは8個分、半分以上沈んでいれば4個分)
+  linkCount(comp) {
+    let n = 0;
+    for (const o of comp) n += o.jumbo ? (o.state === 'sinking' && o.h <= 0.5 ? JUMBO_LINKS.half : JUMBO_LINKS.full) : 1;
+    return n;
+  }
+
   vanish(o, chain, owner) {
     o.chain = chain;
     o.owner = owner;
     if (o.jumbo) {
-      o.state = 'fading'; o.fade = 1;
+      o.state = 'sinking'; o.h = 1;
       this.events.push({ type: 'jumboVanish', player: owner, v: o.t });
       this.sendJumbo(owner, o.t + 1);
     } else if (this.levelOf(o) === 0) {
@@ -607,16 +621,21 @@ export class Board {
     const active = comp.filter((o) => ACTIVE(o.state));
     const fresh = comp.filter((o) => o.state === 'idle');
 
-    if (active.length > 0) {
+    const links = this.linkCount(comp);
+    // 消えかけているのがジャンボだけのときは、リンク数(ジャンボ換算)が目の数以上でないとチェインにならない
+    const canChain = active.length > 0 && (active.some((o) => !o.jumbo) || links >= d.t);
+
+    if (canChain) {
       const chain = Math.max(...active.map((o) => o.chain)) + 1;
       for (const o of fresh) this.vanish(o, chain, owner);
       const snatch = active.some((o) => o.owner != null && o.owner !== owner);
-      this.addScore(owner, d.t, comp.length, chain, 1, fresh.length);
+      this.addScore(owner, d.t, links, chain, 1, fresh.length);
       this.events.push({ type: 'chain', x: d.x, z: d.z, chain, value: d.t, player: owner, snatch });
-    } else if (comp.length >= d.t) {
+    } else if (active.length === 0 && comp.length >= d.t) {
+      // バニッシュに必要な個数は、ジャンボも1個として数える
       for (const o of comp) this.vanish(o, 1, owner);
-      this.addScore(owner, d.t, comp.length, 1, 1, comp.length);
-      this.events.push({ type: 'vanish', x: d.x, z: d.z, value: d.t, links: comp.length, player: owner });
+      this.addScore(owner, d.t, links, 1, 1, comp.length);
+      this.events.push({ type: 'vanish', x: d.x, z: d.z, value: d.t, links, player: owner });
     }
   }
 
@@ -724,7 +743,7 @@ export class Board {
     for (const d of this.dice.values()) {
       if (d.anim) d.anim.elapsed = Math.min(d.anim.dur, d.anim.elapsed + dt);
       if (d.state === 'rising' || d.state === 'ghost') d.h = Math.min(1, d.h + dt / TIMING.rise);
-      else if (d.state === 'sinking') d.h = Math.max(0, d.h - dt / TIMING.sink);
+      else if (d.state === 'sinking') d.h = Math.max(0, d.h - dt / (d.jumbo ? TIMING.jumboSink : TIMING.sink));
       else if (d.state === 'fading') d.fade = Math.max(0, d.fade - dt / (d.jumbo ? TIMING.jumboFade : TIMING.fade));
       else if (d.state === 'falling') { d.vy += GRAVITY * dt; d.y = Math.max(d.jumbo ? 0 : this.topHeight(d.x, d.z), d.y - d.vy * dt); }
     }
