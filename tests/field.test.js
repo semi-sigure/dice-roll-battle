@@ -1,0 +1,198 @@
+// node tests/field.test.js
+import assert from 'node:assert/strict';
+import { Field, rollOrientation, SIZE, TIMING } from '../src/shared/field.js';
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed++;
+  console.log('ok -', name);
+}
+
+// 空のフィールドに好きなダイスを置くヘルパー
+function emptyField() {
+  const f = new Field({ seed: 1, initialDice: 0 });
+  f.spawnTimer = 9999;
+  f.spawnInterval = () => 9999;
+  return f;
+}
+function put(f, x, z, t, n = null) {
+  // t を上に、n は t と隣り合う面
+  const nn = n ?? (t === 2 || t === 5 ? 1 : 2);
+  const e = [1, 2, 3, 4, 5, 6].find((v) => v !== t && v !== 7 - t && v !== nn && v !== 7 - nn);
+  const d = f.addDie(x, z, 'idle', 1);
+  Object.assign(d, { t, n: nn, e });
+  return d;
+}
+function run(f, sec) {
+  const step = 1 / 60;
+  for (let i = 0; i < Math.round(sec / step); i++) f.update(step);
+}
+
+test('向きの回転は4回で元に戻り、反対の面の和は常に7', () => {
+  for (const dir of ['N', 'S', 'E', 'W']) {
+    let o = { t: 1, n: 2, e: 3 };
+    for (let i = 0; i < 4; i++) {
+      o = rollOrientation(o, dir);
+      assert.notEqual(o.t, o.n); assert.notEqual(o.t, 7 - o.n);
+      assert.notEqual(o.t, o.e); assert.notEqual(o.n, o.e);
+    }
+    assert.deepEqual(o, { t: 1, n: 2, e: 3 });
+  }
+  // 東に転がすと西の面(7-e)が上に来る
+  assert.equal(rollOrientation({ t: 1, n: 2, e: 3 }, 'E').t, 4);
+  assert.equal(rollOrientation({ t: 1, n: 2, e: 3 }, 'S').t, 2);
+});
+
+test('ダイスの上で空きマスへ動くと転がる', () => {
+  const f = emptyField();
+  const d = put(f, 2, 2, 1, 2); // e=3
+  f.player.x = 2; f.player.z = 2;
+  assert.ok(f.move('E'));
+  assert.equal(d.x, 3);
+  assert.equal(d.t, 4);
+  assert.equal(f.player.x, 3);
+});
+
+test('床から押すとスライドし、目は変わらない', () => {
+  const f = emptyField();
+  const d = put(f, 1, 0, 5);
+  f.player.x = 0; f.player.z = 0;
+  assert.ok(f.move('E'));
+  assert.equal(d.x, 2); assert.equal(d.t, 5); assert.equal(f.player.x, 1);
+});
+
+test('押した先がふさがっていると押せない', () => {
+  const f = emptyField();
+  put(f, 1, 0, 5); put(f, 2, 0, 3);
+  f.player.x = 0; f.player.z = 0;
+  assert.equal(f.move('E'), false);
+});
+
+test('同じ高さのダイスへは歩いて渡る', () => {
+  const f = emptyField();
+  const a = put(f, 0, 0, 2); const b = put(f, 1, 0, 6);
+  f.player.x = 0; f.player.z = 0;
+  f.move('E');
+  assert.equal(a.x, 0); assert.equal(b.x, 1); assert.equal(f.player.x, 1);
+});
+
+test('目の数以上つなげるとバニッシュ(3を3個)。スコア=3×3×1', () => {
+  const f = emptyField();
+  put(f, 0, 0, 3); put(f, 1, 0, 3);
+  const d = put(f, 2, 1, 3, 2); // 北に転がすと 7-n=5 が上…なので向きを調整
+  // 北へ転がすと上は 7-n になる。上を3にしたいので n=4 で置く
+  Object.assign(d, { t: 2, n: 4, e: 6 }); // 2の向き → 北へ転がすと 3
+  assert.equal(rollOrientation(d, 'N').t, 3);
+  f.player.x = 2; f.player.z = 1;
+  f.move('N');
+  run(f, TIMING.roll + 0.05);
+  const sinking = [...f.dice.values()].filter((o) => o.state === 'sinking');
+  assert.equal(sinking.length, 3);
+  assert.equal(f.score, 9);
+});
+
+test('足りないと消えない', () => {
+  const f = emptyField();
+  put(f, 0, 0, 4); put(f, 1, 0, 4); put(f, 2, 0, 4);
+  const d = put(f, 0, 2, 4);
+  f.settle(d, true);
+  assert.equal([...f.dice.values()].filter((o) => o.state === 'sinking').length, 0);
+});
+
+test('沈みかけに同じ目をつなげるとチェイン。マニュアルの例 3×3×1 + 3×4×2 = 33', () => {
+  const f = emptyField();
+  const a = put(f, 0, 0, 3), b = put(f, 1, 0, 3), c = put(f, 2, 0, 3);
+  f.settle(c, true);
+  assert.equal(f.score, 9);
+  const d = put(f, 3, 0, 3);
+  f.settle(d, true);
+  assert.equal(d.state, 'sinking');
+  assert.equal(d.chain, 2);
+  assert.equal(f.score, 33);
+  assert.equal(f.maxChain, 2);
+});
+
+test('沈みきるとダイスは消える', () => {
+  const f = emptyField();
+  put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
+  f.settle(b, true);
+  run(f, TIMING.sink + 0.1);
+  assert.equal(f.dice.size, 0);
+});
+
+test('ハッピーワン: 沈みかけに1をつなげると、足元以外の1が全部消える', () => {
+  const f = emptyField();
+  put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
+  f.settle(b, true);
+  const one = put(f, 2, 0, 1);
+  const otherOnes = [put(f, 5, 5, 1), put(f, 4, 3, 1)];
+  f.player.x = 2; f.player.z = 0;
+  f.settle(one, true);
+  assert.equal(one.state, 'idle'); // 足元の1は残る
+  for (const o of otherOnes) assert.equal(o.state, 'sinking');
+  assert.equal(f.score, 2 * 2 * 1 + 2);
+});
+
+test('1はふつうの方法では消えない', () => {
+  const f = emptyField();
+  const a = put(f, 0, 0, 1); put(f, 1, 0, 1);
+  f.settle(a, true);
+  assert.equal(a.state, 'idle');
+});
+
+test('予約チェイン: 沈むダイスの上に同じ目が乗っていると自動でチェイン、スコア2倍', () => {
+  const f = emptyField();
+  put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
+  f.settle(b, true);
+  run(f, TIMING.sink * 0.6); // 半分以上沈んだ
+  assert.ok(b.h <= 0.5);
+  // 2の上に、2のダイスを転がして乗せる(東から西へ)
+  const r = put(f, 2, 0, 5);
+  Object.assign(r, { t: 5, n: 1, e: 2 }); // 西へ転がすと上は e=2
+  assert.equal(rollOrientation(r, 'W').t, 2);
+  f.player.x = 2; f.player.z = 0;
+  assert.ok(f.move('W'));
+  assert.equal(f.stack(1, 0).length, 2);
+  const before = f.score;
+  run(f, TIMING.sink);
+  assert.equal(r.state, 'sinking');
+  assert.equal(r.chain, 2);
+  assert.equal(f.score - before, 2 * 1 * 2 * 2);
+});
+
+test('沈みかけが高いうちは上に転がせない(段差で止まり、歩きにもならない)', () => {
+  const f = emptyField();
+  put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
+  f.settle(b, true);
+  run(f, 0.5); // まだ高い
+  put(f, 2, 0, 5);
+  f.player.x = 2; f.player.z = 0;
+  f.move('W');
+  assert.equal(f.stack(1, 0).length, 1);
+});
+
+test('1段目が全部埋まるとゲームオーバー', () => {
+  const f = emptyField();
+  for (let z = 0; z < SIZE; z++) for (let x = 0; x < SIZE; x++) f.addDie(x, z, 'idle', 1);
+  f.update(0.01);
+  assert.ok(f.gameOver);
+});
+
+test('せり上がりはプレイヤーのいるマスには出ない', () => {
+  const f = new Field({ seed: 42, initialDice: 0 });
+  f.player.x = 0; f.player.z = 0;
+  for (let i = 0; i < 200; i++) {
+    const c = f.randomEmptyCell();
+    assert.ok(!(c.x === 0 && c.z === 0));
+  }
+});
+
+test('同じシードなら同じ盤面になる', () => {
+  const a = new Field({ seed: 7 }), b = new Field({ seed: 7 });
+  run(a, 20); run(b, 20);
+  const sig = (f) => [...f.dice.values()].map((d) => `${d.x},${d.z},${d.t}`).join('|');
+  assert.equal(sig(a), sig(b));
+});
+
+console.log(`\n${passed} tests passed`);

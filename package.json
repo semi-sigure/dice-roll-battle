@@ -1,0 +1,11 @@
+{
+  "name": "dice-roll-battle",
+  "version": "0.1.0",
+  "description": "XI風のオンライン4人対戦ダイスパズル「ダイスロール・バトル」",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node tests/field.test.js",
+    "start": "npx --yes http-server -p 8080 -c-1 ."
+  }
+}
