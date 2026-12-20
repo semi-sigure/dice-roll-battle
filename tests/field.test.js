@@ -257,4 +257,15 @@ test('予兆のマスにダイスを押し込むと、せり上がりは取り�
   assert.equal(f.dice.size, 1);
 });
 
+test('せり上がり中のダイスからは床に降りられないが、隣のダイスへは移れる', () => {
+  const f = emptyField();
+  const r = f.addDie(1, 1, 'rising', 0.4);
+  put(f, 2, 1, 3);
+  f.player.x = 1; f.player.z = 1;
+  assert.equal(f.move('W'), false); // 床へは降りられない
+  assert.equal(f.player.x, 1);
+  assert.ok(f.move('E')); // 高さが違っても隣のダイスへは移れる
+  assert.equal(f.player.x, 2);
+});
+
 console.log(`\n${passed} tests passed`);

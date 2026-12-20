@@ -158,6 +158,14 @@ export class Field {
     const nbStack = this.stack(nx, nz);
     const nbTop = this.topHeight(nx, nz);
 
+    // せり上がり中(実体)のダイスの上からは床に降りられない。隣のダイスへは高さに関係なく移れる
+    const standing = curStack.length ? this.die(curStack[curStack.length - 1]) : null;
+    if (standing && standing.state === 'rising') {
+      if (nbStack.length === 0) return false;
+      this.startPlayerMove(nx, nz, TIMING.walk);
+      return true;
+    }
+
     if (nbTop > curTop + STEP_UP) {
       // 床の上から、目の前の高いダイスを押す
       if (curTop < 0.05 && nbStack.length === 1) return this.tryPush(nx, nz, dirKey);
