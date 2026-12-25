@@ -633,9 +633,10 @@ export class Board {
     this.checkLose();
   }
 
+  // 1段目のせり上がりの間隔: 2段目と同じく、10秒から始まり、3分かけて5秒まで短くなる
   spawnInterval() {
     const k = Math.min(1, this.time / 180);
-    return 3.0 - 1.8 * k;
+    return 10.0 - 5.0 * k;
   }
 
   // 2段目に自動で降ってくる間隔: 10秒から始まり、3分かけて5秒まで短くなる
