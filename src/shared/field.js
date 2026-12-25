@@ -567,6 +567,12 @@ export class Board {
     return true;
   }
 
+  // そのマスに消えかけ(沈みかけ・消えかけの2段目)のダイスがあるか。上からは降らせない
+  vanishingAt(x, z) {
+    for (const id of this.stack(x, z)) { const d = this.die(id); if (d && (d.state === 'sinking' || d.state === 'fading')) return true; }
+    return false;
+  }
+
   // 1段目の沈みかけで、透明になったもの(潰せる)
   isClear(d) { return !!d && d.state === 'sinking' && !d.jumbo && d.h <= CLEAR_AT; }
   clearAt(x, z) { const s = this.stack(x, z); return s.length === 1 && this.isClear(this.die(s[0])) ? this.die(s[0]) : null; }
@@ -793,6 +799,7 @@ export class Board {
       if (w.t > 0) continue;
       this.warnings.splice(i, 1);
       if (w.kind === 'drop') {
+        if (this.vanishingAt(w.x, w.z)) continue; // 下が消えかけなら降らせない
         // 予兆どおりに上から降ってくる(下のダイスが動いていれば、床に落ちて1段目になる)
         const o = randomOrientation(this.rng);
         const d = { id: this.nextId++, x: w.x, z: w.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT * 0.6, vy: 0, chain: 0, owner: null, anim: null, auto: true, slow: true };
@@ -923,7 +930,7 @@ export class Board {
     for (let z = r.z0; z < r.z0 + r.d; z++)
       for (let x = r.x0; x < r.x0 + r.w; x++) {
         const s = this.stack(x, z);
-        if (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) spots.push({ x, z });
+        if (s.length < 2 && !(s.length && this.die(s[0]).jumbo) && !this.vanishingAt(x, z)) spots.push({ x, z });
       }
     if (!spots.length) return;
     const c = spots[Math.floor(this.rng() * spots.length)];
@@ -941,7 +948,7 @@ export class Board {
         let cost = 0, blocked = false;
         for (const [cx, cz] of [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]]) {
           const s = this.stack(cx, cz);
-          if (s.some((id) => this.die(id).jumbo)) blocked = true;
+          if (s.some((id) => this.die(id).jumbo) || this.vanishingAt(cx, cz)) blocked = true;
           cost += s.length;
         }
         if (blocked) continue;
@@ -979,6 +986,17 @@ export class Board {
       return;
     }
     const thrown = d.thrownBy != null;
+    if (!thrown && this.vanishingAt(d.x, d.z)) {
+      const ri = this.region(d.x, d.z);
+      const r = this.regions[ri];
+      const spots = [];
+      if (r) for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) {
+        const s = this.stack(x, z);
+        if (s.length < 2 && !(s.length && this.die(s[0]).jumbo) && !this.vanishingAt(x, z) && this.topHeight(x, z) < d.y) spots.push({ x, z });
+      }
+      if (spots.length) { const c = spots[Math.floor(this.rng() * spots.length)]; d.x = c.x; d.z = c.z; }
+      else { this.dice.delete(d.id); return; }
+    }
     const top = thrown ? this.landHeight(d.x, d.z) : (this.clearAt(d.x, d.z) ? 0 : this.topHeight(d.x, d.z));
     if (d.y > top) return;
     if (thrown) this.overwrite(d.x, d.z); // 投げたダイスは消えかけの2段目を上書きする

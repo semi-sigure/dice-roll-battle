@@ -322,4 +322,25 @@ test('6のジャンボを消したら、次は2のジャンボ(消した人の�
   assert.equal(next.to, 2); // 消したのはプレイヤー1 → 次はプレイヤー2
 });
 
+test('消えかけのダイスの上には、攻撃も自動の2段目も降ってこない', () => {
+  const b = vs();
+  // プレイヤー1のフィールドを、(6,0)と(7,0)の沈みかけ以外は2段で埋める
+  put(b, 6, 0, 2); const s = put(b, 7, 0, 2);
+  b.settle(s, 1);
+  for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) if (z > 0 || x > 7) { if (!(x === 11 && z === 3)) { put(b, x, z, 6); put(b, x, z, 6); } }
+  for (let i = 0; i < 5; i++) b.pending.push({ to: 1, delay: 0 });
+  run(b, 2);
+  assert.equal(b.stack(6, 0).length, 1);
+  assert.equal(b.stack(7, 0).length, 1);
+  // 自動の2段目: 予兆のあいだに下が消え始めたら取りやめ
+  const c = vs();
+  const d = put(c, 2, 2, 5);
+  c.warnings.push({ x: 2, z: 2, t: 0.5, kind: 'drop' });
+  put(c, 3, 2, 5); put(c, 4, 2, 5); put(c, 5, 2, 5); const e = put(c, 1, 2, 5);
+  c.settle(e, 0);
+  assert.equal(d.state, 'sinking');
+  run(c, 3);
+  assert.ok(![...c.dice.values()].some((o) => o.state === 'falling'));
+});
+
 console.log(`\n${passed} tests passed`);

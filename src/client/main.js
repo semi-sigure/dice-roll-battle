@@ -128,6 +128,26 @@ for (const kind of Object.keys(KIND_LOOK)) {
     kindMaterials[kind][v] = m;
   }
 }
+// 消えかけのダイスは、消した人の色に染める
+const tintCache = new Map();
+function tintedMaterials(o, color, clear) {
+  const key = `${o.t}${o.n}${o.e}|${color}|${clear ? 1 : 0}`;
+  let m = tintCache.get(key);
+  if (!m) {
+    const base = new THREE.Color(color);
+    const make = (v) => {
+      const mat = faceMaterials[v].clone();
+      mat.color = new THREE.Color('#ffffff').lerp(base, 0.55);
+      mat.emissive = base.clone(); mat.emissiveIntensity = 0.45;
+      if (clear) { mat.transparent = true; mat.opacity = 0.42; mat.depthWrite = false; }
+      return mat;
+    };
+    const F = {}; for (let v = 1; v <= 6; v++) F[v] = make(v);
+    m = [F[o.e], F[7 - o.e], F[o.t], F[7 - o.t], F[7 - o.n], F[o.n]];
+    tintCache.set(key, m);
+  }
+  return m;
+}
 const matCache = new Map();
 function materialsFor(o, ghost = false, kind = null) {
   const key = `${o.t}${o.n}${o.e}${ghost ? 'g' : ''}${kind || ''}`;
@@ -350,9 +370,11 @@ function updateDice(board, now) {
       m.material = materialsFor(d, false, d.kind);
       m.quaternion.identity();
     } else {
-      // せり上がり前半と、半分以上沈んだ1段目(潰せる)は透明に
+      // せり上がり前半は透明。消えかけは消した人の色に染め、半分以上沈んだ1段目(潰せる)は透明にする
+      const vanishing = (d.state === 'sinking' || d.state === 'fading') && !d.jumbo;
       const clear = d.state === 'ghost' || (d.state === 'sinking' && !d.jumbo && d.h <= 0.5);
-      m.material = materialsFor(d, clear, clear ? null : d.kind);
+      if (vanishing) m.material = tintedMaterials(d, d.owner != null ? slotColor(d.owner) : '#6bf3ff', clear);
+      else m.material = materialsFor(d, clear, clear ? null : d.kind);
       m.quaternion.identity();
       let y = d.state === 'falling' ? d.y + 0.5 : board.baseHeight(d) + d.h - 0.5;
       if (d.kind === 'ghost' && d.state === 'idle') y += 0.04 + Math.sin(now * 3 + d.id) * 0.04; // ゆうれいはふわふわ
@@ -368,7 +390,7 @@ function updateDice(board, now) {
 
     if (d.state === 'sinking' || (d.state === 'fading' && d.chain)) {
       v.outline.visible = true;
-      v.outline.material.color.set(CHAIN_COLORS[Math.min(d.chain || 1, CHAIN_COLORS.length - 1)]);
+      v.outline.material.color.set(d.owner != null ? slotColor(d.owner) : CHAIN_COLORS[Math.min(d.chain || 1, CHAIN_COLORS.length - 1)]);
       v.outline.material.opacity = 0.55 + 0.45 * Math.sin(now * 10 + d.id);
     } else v.outline.visible = false;
   }
