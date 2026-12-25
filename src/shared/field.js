@@ -22,7 +22,7 @@ export const TIMING = {
   dropWarn: 1.5, // 2段目に降ってくるダイスの予兆から落下開始までの秒数
   ghost: 0.3, // せり上がりのうち、透明(すり抜け・上に置ける)な割合
   sink: 6.0, // 1段目で消えたダイスが沈みきるまでの秒数
-  fade: 0.6, // 2段目で消えたダイスが消えるまでの秒数
+  fade: 5.0, // 2段目で消えたダイスが消えるまでの秒数(消えるまで上に乗れる)
   jumboSink: 12.0, // ジャンボダイス(2段分)が沈みきるまでの秒数
 };
 
@@ -536,6 +536,25 @@ export class Board {
     return true;
   }
 
+  // 2段目の消えかけのダイス(上書きできる)
+  overwritable(x, z) {
+    const s = this.stack(x, z);
+    if (s.length !== 2) return null;
+    const u = this.die(s[1]), l = this.die(s[0]);
+    return u && !u.jumbo && !l.jumbo && u.state === 'fading' ? u : null;
+  }
+
+  // 置く・投げるときの着地の高さ(消えかけの2段目は上書きするので数えない)
+  landHeight(x, z) { return this.overwritable(x, z) ? this.topHeight(x, z) - 1 : this.topHeight(x, z); }
+
+  // 消えかけの2段目を上書きして取り除く
+  overwrite(x, z) {
+    const u = this.overwritable(x, z);
+    if (!u) return;
+    this.removeDie(u);
+    this.events.push({ type: 'overwrite', x, z });
+  }
+
   // 持ち上げられる高さか: 足もとと同じ高さのダイス。沈みかけのダイスの上に乗っているダイスは、床からでも1段目からでも持てる
   liftReach(t, footY) {
     const base = this.baseHeight(t);
@@ -553,11 +572,13 @@ export class Board {
     const nx = p.x + dir.dx, nz = p.z + dir.dz;
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== p.idx) return false;
     const s = this.stack(nx, nz);
-    const nbDie = this.topDie(nx, nz);
-    if (s.length >= 2 || (nbDie && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
+    const ow = this.overwritable(nx, nz); // 消えかけの2段目には、目に関係なく上書きして置ける
+    const nbDie = ow ? this.die(s[0]) : this.topDie(nx, nz);
+    if ((s.length >= 2 && !ow) || (nbDie && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
     // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
-    const diff = this.topHeight(p.x, p.z) - this.topHeight(nx, nz);
+    const diff = this.topHeight(p.x, p.z) - this.landHeight(nx, nz);
     if (Math.abs(diff) > 0.05 && Math.abs(diff - 1) > 0.05) return false;
+    if (ow) this.overwrite(nx, nz);
     t.state = 'idle'; t.h = 1; delete t.carrier;
     t.x = nx; t.z = nz;
     s.push(t.id);
@@ -576,7 +597,8 @@ export class Board {
       const x = p.x + dir.dx * k, z = p.z + dir.dz * k;
       if (!this.inBounds(x, z)) break;
       const s = this.stack(x, z);
-      if (s.length < 2 && !(s.length && this.die(s[0]).jumbo) && !this.playerAt(x, z)) land = { x, z };
+      const ok = (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) || this.overwritable(x, z);
+      if (ok && !this.playerAt(x, z)) land = { x, z };
     }
     if (!land) return false;
     Object.assign(t, randomOrientation(this.rng));
@@ -883,8 +905,10 @@ export class Board {
       this.events.push({ type: 'land', jumbo: true, x: d.x, z: d.z, region: this.region(d.x, d.z) });
       return;
     }
-    const top = this.topHeight(d.x, d.z);
+    const thrown = d.thrownBy != null;
+    const top = thrown ? this.landHeight(d.x, d.z) : this.topHeight(d.x, d.z);
     if (d.y > top) return;
+    if (thrown) this.overwrite(d.x, d.z); // 投げたダイスは消えかけの2段目を上書きする
     const s = this.stack(d.x, d.z);
     if (s.length >= 2 || (s.length && this.die(s[0]).jumbo)) {
       // 着地先が埋まっていたら消える

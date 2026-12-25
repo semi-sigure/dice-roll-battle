@@ -115,6 +115,73 @@ test('乗っているダイスと同じ段の、隣のダイスも持ち上げ�
   assert.equal(t.x, 1); assert.equal(t.z, 0); assert.equal(b.levelOf(t), 0);
 });
 
+function fadingPair(b) {
+  // (2,1),(3,1) の2段目に 2 を並べて消す(消えかけにする)
+  put(b, 2, 1, 6); put(b, 3, 1, 6);
+  put(b, 2, 1, 2); const u = put(b, 3, 1, 2);
+  b.settle(u, 0);
+  return u;
+}
+
+test('2段目で消えたダイスはゆっくり消え、消えるまで上に乗れる', () => {
+  const b = vs();
+  const u = fadingPair(b);
+  assert.equal(u.state, 'fading');
+  run(b, 3);
+  assert.ok(b.dice.has(u.id));
+  assert.equal(b.topHeight(3, 1), 2);
+  run(b, TIMING.fade);
+  assert.ok(!b.dice.has(u.id));
+});
+
+test('消えかけの2段目には、持っているダイスを目に関係なく上書きして置ける', () => {
+  const b = vs();
+  const u = fadingPair(b);
+  put(b, 4, 1, 6);
+  const c = put(b, 4, 0, 5);
+  place(b, 0, 4, 1);
+  b.players[0].dir = 'N';
+  assert.ok(b.lift(0)); run(b, 0.3);
+  assert.ok(b.move(0, 'W')); // (3,1) の消えかけの上に置く
+  assert.ok(!b.dice.has(u.id));
+  assert.equal(b.stack(3, 1)[1], c.id);
+  assert.equal(c.state, 'idle'); // 5は消えかけの2とはつながらない
+});
+
+test('上書きした目が消えかけとつながれば消え、消える時間は別に数える', () => {
+  const b = vs();
+  const u = fadingPair(b);
+  run(b, 2);
+  put(b, 4, 1, 6);
+  const c = put(b, 4, 0, 6);
+  Object.assign(c, { t: 2, n: 1, e: 3 });
+  place(b, 0, 4, 1);
+  b.players[0].dir = 'N';
+  assert.ok(b.lift(0)); run(b, 0.3);
+  assert.ok(b.move(0, 'W')); // (3,1) を上書き。(2,1) の消えかけの2とつながる
+  assert.equal(c.state, 'fading');
+  assert.equal(c.chain, 2);
+  assert.ok(c.fade > 0.99); // 新しく数え始める
+  const other = b.die(b.stack(2, 1)[1]);
+  assert.ok(other.fade < 0.7);
+});
+
+test('投げたダイスも、消えかけの2段目を上書きして着地する', () => {
+  const b = vs();
+  fadingPair(b);
+  for (let x = 4; x < 12; x++) { put(b, x, 1, 6); put(b, x, 1, 6); } // 奥はふさぐ
+  const c = put(b, 1, 0, 4);
+  put(b, 1, 1, 6);
+  place(b, 0, 1, 1);
+  b.players[0].dir = 'N';
+  assert.ok(b.lift(0)); run(b, 0.3);
+  b.players[0].dir = 'E';
+  assert.ok(b.lift(0));
+  assert.equal(c.x, 3);
+  run(b, 1.5);
+  assert.equal(b.stack(3, 1)[1], c.id);
+});
+
 test('ゆうれいダイス: 上には乗れない・押せない', () => {
   const b = vs();
   put(b, 1, 1, 3, 'ghost');

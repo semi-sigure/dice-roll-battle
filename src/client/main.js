@@ -355,7 +355,7 @@ function updateDice(board, now) {
       let y = d.state === 'falling' ? d.y + 0.5 : board.baseHeight(d) + d.h - 0.5;
       if (d.kind === 'ghost' && d.state === 'idle') y += 0.04 + Math.sin(now * 3 + d.id) * 0.04; // ゆうれいはふわふわ
       m.position.set(wx(d.x), y, wz(d.z));
-      if (d.state === 'fading') m.scale.setScalar(Math.max(0.01, d.fade));
+      if (d.state === 'fading') m.scale.setScalar(d.jumbo ? Math.max(0.01, d.fade) : Math.max(0.01, Math.min(1, d.fade / 0.2)));
     }
 
     if (d.state === 'sinking' || (d.state === 'fading' && d.chain)) {
