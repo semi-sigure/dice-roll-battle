@@ -73,6 +73,18 @@ test('氷ダイス: 乗って転がそうとすると、乗ったまま滑る(�
   assert.equal(b.players[0].x, 5);
 });
 
+test('2段目の氷ダイスも、1段目のダイスの上を滑る(端では落ちて止まる)', () => {
+  const b = vs();
+  put(b, 1, 1, 6); put(b, 2, 1, 6); put(b, 3, 1, 6);
+  const ice = put(b, 1, 1, 4, 'ice');
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(ice.x, 4); // 3まで1段目の上を滑り、4で床に落ちる
+  assert.equal(b.levelOf(ice), 0);
+  assert.equal(ice.t, 4);
+  assert.equal(b.players[0].x, 4);
+});
+
 test('ゆうれいダイス: 上には乗れない・押せない', () => {
   const b = vs();
   put(b, 1, 1, 3, 'ghost');
@@ -162,7 +174,7 @@ test('ダイスといっしょにジャンプ: 隣のダイスの上に積める
   assert.ok(b.jump(0, 'E'));
   assert.equal(s.x, 2);
   assert.equal(b.levelOf(s), 1);
-  assert.equal(s.t, 3); // 目は変わらない
+  assert.equal(s.t, rollOrientation({ t: 3, n: 2, e: 1 }, 'E').t); // 積むときは転がる
   assert.equal(b.players[0].x, 2);
   run(b, 1);
   assert.equal(b.topHeight(2, 1), 2);
@@ -191,6 +203,29 @@ test('ダイスの上でその場ジャンプ: 1が沈みかけのダイスの�
   run(b, 0.6);
   assert.equal(other.state, 'sinking');
   assert.equal(one.state, 'idle'); // 足もとの1は残る
+});
+
+test('1段目から2段目へダイスごと跳んで積むときは、ダイスが転がって上の目が変わる', () => {
+  const b = vs();
+  const s = put(b, 1, 1, 3);
+  put(b, 2, 1, 6);
+  const before = { t: s.t, n: s.n, e: s.e };
+  place(b, 0, 1, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(s.t, rollOrientation(before, 'E').t);
+  assert.equal(b.levelOf(s), 1);
+});
+
+test('沈みかけのダイスの上のダイスも持ち上げられる', () => {
+  const b = vs();
+  put(b, 1, 1, 2); const low = put(b, 2, 1, 2);
+  b.settle(low, 0);
+  run(b, 2);
+  const top = put(b, 2, 1, 5); // 沈みかけの上に乗っている
+  place(b, 0, 3, 1);
+  b.players[0].dir = 'W';
+  assert.ok(b.lift(0));
+  assert.equal(top.state, 'carried');
 });
 
 test('ダイスごと跳んで、低いところ(床)へ移る。目は変わらない', () => {

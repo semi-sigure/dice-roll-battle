@@ -364,12 +364,19 @@ export class Board {
   // 氷ダイスは、ぶつかるまで滑る(目は変わらない)
   slideIce(p, d, dirKey, riding) {
     const dir = DIRS[dirKey];
+    const upper = this.baseHeight(d) >= 0.99; // 2段目の氷は、1段目のダイスの上を滑る
     let x = d.x, z = d.z, k = 0;
     for (;;) {
       const tx = x + dir.dx, tz = z + dir.dz;
-      if (!this.inBounds(tx, tz) || this.stack(tx, tz).length > 0 || this.hasGhost(tx, tz)) break;
+      if (!this.inBounds(tx, tz) || this.hasGhost(tx, tz)) break;
       if (riding && this.region(tx, tz) !== p.idx) break; // 乗っているときは自分のフィールドの中だけ
       if (!riding && this.playerAt(tx, tz)) break;
+      const ts = this.stack(tx, tz);
+      if (upper) {
+        if (ts.length === 0) { x = tx; z = tz; k++; break; } // 端から落ちて1段目になり、そこで止まる
+        const under = this.die(ts[0]);
+        if (ts.length !== 1 || under.state !== 'idle' || under.anim || under.jumbo || under.kind === 'ghost' || under.h < 0.99) break;
+      } else if (ts.length > 0) break;
       x = tx; z = tz; k++;
     }
     if (k === 0) return false;
@@ -451,10 +458,12 @@ export class Board {
       const landOk = nbStack.length < 2 && (!nbDie || (nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim)) && nbTop <= base + 1.05 && !this.hasGhost(nx, nz);
       if (landOk) {
         const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
+        const up = nbStack.length === 1 && nbTop > base + 0.5; // 1段上へ積むときは、ダイスが転がって上の目が変わる
         this.removeFromCell(s);
         s.x = nx; s.z = nz;
+        if (up) Object.assign(s, rollOrientation(s, dirKey));
         this.stack(nx, nz).push(s.id);
-        s.anim = { type: 'hop', dir: dirKey, from, elapsed: 0, dur, by: pi };
+        s.anim = { type: up ? 'hopRoll' : 'hop', dir: dirKey, from, elapsed: 0, dur, by: pi };
         p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: s.id, jump: true };
         p.x = nx; p.z = nz;
         if (nbStack.length === 2) this.events.push({ type: 'stack', x: nx, z: nz, player: pi });
@@ -502,7 +511,7 @@ export class Board {
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
     const t = this.topDie(nx, nz);
     if (!t || t.state !== 'idle' || t.anim || !this.movable(t)) return false;
-    if (Math.abs(this.baseHeight(t) - this.topHeight(p.x, p.z)) > 0.05) return false; // 足もとと同じ高さのダイスだけ
+    if (!this.liftReach(t, this.topHeight(p.x, p.z))) return false;
     this.removeFromCell(t);
     t.state = 'carried';
     t.carrier = pi;
@@ -510,6 +519,14 @@ export class Board {
     p.action = { fromX: p.x, fromZ: p.z, fromY: this.topHeight(p.x, p.z), elapsed: 0, dur: TIMING.lift, ridingId: null };
     this.events.push({ type: 'lift', player: pi });
     return true;
+  }
+
+  // 持ち上げられる高さか: 足もとと同じ高さのダイス。沈みかけのダイスの上に乗っているダイスは、床からでも1段目からでも持てる
+  liftReach(t, footY) {
+    const base = this.baseHeight(t);
+    if (Math.abs(base - footY) <= 0.05) return true;
+    const lower = this.stack(t.x, t.z)[0] !== t.id ? this.die(this.stack(t.x, t.z)[0]) : null;
+    return !!lower && lower.state === 'sinking' && footY > base - 1.05 && footY < base + 1.05;
   }
 
   // 持ち上げたダイスを置く(目は持ち上げたときのまま)
@@ -1067,7 +1084,7 @@ export class Board {
       const nx = p.x + dir.dx, nz = p.z + dir.dz;
       if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
       const t = this.topDie(nx, nz);
-      return !!t && t.state === 'idle' && !t.jumbo && t.kind !== 'iron' && Math.abs(this.baseHeight(t) - this.topHeight(p.x, p.z)) < 0.05;
+      return !!t && t.state === 'idle' && !t.jumbo && t.kind !== 'iron' && this.liftReach(t, this.topHeight(p.x, p.z));
     }
     if (act[0] !== 'j') return true;
     if (p.carry != null) return false;

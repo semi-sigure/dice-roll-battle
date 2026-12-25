@@ -267,6 +267,15 @@ function updateDice(board, now) {
       m.material = materialsFor(d, false, d.kind);
       m.quaternion.identity();
       m.position.set(wx(f.x + (d.x - f.x) * t), f.base + 0.5 + (board.baseHeight(d) - f.base) * t, wz(f.z + (d.z - f.z) * t));
+    } else if (d.anim && d.anim.type === 'hopRoll') {
+      // ダイスごと跳んで1段上に積む: 跳びながら転がる
+      const a = d.anim, f = a.from, dir = DIRS[a.dir];
+      const t = Math.min(1, a.elapsed / a.dur);
+      const e = easeInOut(t);
+      tmpQ.setFromAxisAngle(tmpV.set(dir.dz, 0, -dir.dx).normalize(), (Math.PI / 2) * e);
+      m.material = materialsFor(f, false, d.kind);
+      m.quaternion.copy(tmpQ);
+      m.position.set(wx(f.x + (d.x - f.x) * e), 0.5 + f.base + (board.baseHeight(d) - f.base) * e + Math.sin(t * Math.PI) * 0.7, wz(f.z + (d.z - f.z) * e));
     } else if (d.anim && d.anim.type === 'hop') {
       // ダイスといっしょにジャンプ
       const a = d.anim, f = a.from;
