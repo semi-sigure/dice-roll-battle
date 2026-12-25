@@ -63,15 +63,30 @@ test('床から押すとスライドし、目は変わらない', () => {
   assert.equal(d.x, 2); assert.equal(d.t, 5); assert.equal(f.player.x, 1);
 });
 
-test('押した先がふさがっていると押せず、そのダイスに自動で乗る', () => {
+test('床からは、押せないダイスに移動で乗れない', () => {
   const f = emptyField();
-  const a = put(f, 1, 0, 5); put(f, 2, 0, 3);
+  put(f, 1, 0, 5); put(f, 2, 0, 3);
   f.player.x = 0; f.player.z = 0;
-  assert.ok(f.move('E'));
-  assert.equal(a.x, 1);
-  assert.equal(f.player.x, 1);
-  run(f, 0.6);
-  assert.equal(f.topHeight(f.player.x, f.player.z), 1);
+  assert.equal(f.move('E'), false);
+});
+
+test('床から1段目へは、沈みかけのダイスへ歩いて移れる(半分以上残っていても)', () => {
+  const f = emptyField();
+  put(f, 1, 0, 2); const b = put(f, 2, 0, 2);
+  f.settle(b, true);
+  run(f, 0.5);
+  assert.ok(b.h > 0.5);
+  f.player.x = 3; f.player.z = 0;
+  assert.ok(f.move('W'));
+  assert.equal(f.player.x, 2);
+});
+
+test('床からはジャンプでも1段目に上がれない', () => {
+  const f = emptyField();
+  put(f, 1, 0, 5); put(f, 2, 0, 3);
+  f.player.x = 0; f.player.z = 0;
+  f.jump(0, 'E'); // 2マス先も隣もダイス → 跳べない
+  assert.equal(f.player.x, 0);
 });
 
 test('同じ高さのダイスへは歩いて渡る', () => {

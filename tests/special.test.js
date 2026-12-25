@@ -252,10 +252,9 @@ test('鉄ダイス: 転がせない・押せない・持ち上げられない(�
   place(b, 0, 0, 1);
   b.players[0].dir = 'E';
   assert.equal(b.lift(0), false);
-  assert.ok(b.move(0, 'E')); // 押せないので、上に乗る
+  assert.equal(b.move(0, 'E'), false); // 押せないし、床からは乗れない
   assert.equal(d.x, 1);
-  assert.equal(b.players[0].x, 1);
-  run(b, 1);
+  place(b, 0, 1, 1); // 上に乗っている状態から
   b.move(0, 'E'); // 乗っていても転がらず、床に降りる
   assert.equal(d.x, 1);
   assert.equal(b.players[0].x, 2);
@@ -266,10 +265,8 @@ test('磁石ダイス: 鉄ダイスにくっついていると動かない', () 
   const m = put(b, 1, 1, 3, 'magnet');
   place(b, 0, 0, 1);
   put(b, 1, 2, 6, 'iron');
-  assert.ok(b.move(0, 'E')); // 押せないので上に乗る
+  assert.equal(b.move(0, 'E'), false); // 押せない
   assert.equal(m.x, 1);
-  run(b, 1);
-  place(b, 0, 0, 1);
   b.removeDie(b.die(b.stack(1, 2)[0]));
   assert.ok(b.move(0, 'E'));
   assert.equal(m.x, 2);
@@ -295,12 +292,21 @@ test('方向を押しながらジャンプすると、隣を飛び越えて2マ�
   assert.ok(b.jump(0, 'E'));
   assert.equal(b.players[0].x, 2);
   run(b, 1);
-  // 2マス先が1段上のダイスなら、その上に着地できる
+  // 床からは、2マス先のダイスの上には着地できない(手前の床へ)
   put(b, 4, 1, 5);
   assert.ok(b.jump(0, 'E'));
-  assert.equal(b.players[0].x, 4);
+  assert.equal(b.players[0].x, 3);
+});
+
+test('1段目の上からなら、飛び越えて2マス先の2段目に着地できる', () => {
+  const b = vs();
+  put(b, 0, 1, 6, 'iron');
+  put(b, 2, 1, 6); put(b, 2, 1, 6);
+  place(b, 0, 0, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(b.players[0].x, 2);
   run(b, 1);
-  assert.equal(b.topHeight(4, 1), 1);
+  assert.equal(b.topHeight(2, 1), 2);
 });
 
 test('2マス先に着地できないときは、隣へ跳ぶ', () => {
@@ -308,7 +314,7 @@ test('2マス先に着地できないときは、隣へ跳ぶ', () => {
   put(b, 2, 1, 6); put(b, 2, 1, 6); // 2マス先は2段で高すぎる
   place(b, 0, 0, 1);
   assert.ok(b.jump(0, 'E'));
-  assert.equal(b.players[0].x, 1);
+  assert.equal(b.players[0].x, 1); // 隣の床へ
 });
 
 test('隣の1段上のダイスには、移動するだけで乗れる(押せないとき)', () => {

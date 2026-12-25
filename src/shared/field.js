@@ -314,9 +314,15 @@ export class Board {
       // 目の前のダイスを押す(床からは1段目、1段目の上からは2段目)。押せなければ、1段上までなら自動で乗る
       if (curTop < 0.05 && nbStack.length === 1 && this.tryPush(p, nx, nz, dirKey, 0)) return true;
       if (Math.abs(curTop - 1) < 0.05 && nbStack.length === 2 && this.tryPush(p, nx, nz, dirKey, 1)) return true;
-      if (nbTop <= curTop + 1.05 && nbDie && nbDie.kind !== 'ghost' && nbDie.state !== 'rising') {
+      // 1段目の上からなら、押せない隣の2段へ自動で乗る(床から1段目へは上がれない)
+      if (curTop >= 0.95 && nbTop <= curTop + 1.05 && nbDie && nbDie.kind !== 'ghost' && nbDie.state !== 'rising') {
         this.startPlayerMove(p, nx, nz, TIMING.jump);
         p.action.jump = true;
+        return true;
+      }
+      // 床からは、沈みかけのダイスにだけ歩いて移れる
+      if (curTop < 0.05 && nbDie && nbDie.state === 'sinking' && !nbDie.jumbo && nbStack.length === 1) {
+        this.startPlayerMove(p, nx, nz, TIMING.walk);
         return true;
       }
       return false;
@@ -496,23 +502,26 @@ export class Board {
         return true;
       }
     }
-    // 自分だけ跳ぶ: 隣のマスを飛び越えて2マス先へ(間にダイスがあってもよい)。着地は1段上まで
+    // 自分だけ跳ぶ: 隣のマスを飛び越えて2マス先へ(間にダイスがあってもよい)
     const fx = p.x + dir.dx * 2, fz = p.z + dir.dz * 2;
     if (this.inBounds(fx, fz) && this.region(fx, fz) === pi) {
       const fTop = this.topHeight(fx, fz);
       const fDie = this.topDie(fx, fz);
-      if (fTop <= curTop + 1.05 && !(fDie && (fDie.kind === 'ghost' || fDie.state === 'rising'))) {
+      if (fTop <= this.jumpReach(curTop) && !(fDie && (fDie.kind === 'ghost' || fDie.state === 'rising'))) {
         p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: dur * 1.3, ridingId: null, jump: true };
         p.x = fx; p.z = fz;
         return true;
       }
     }
-    // 2マス先に着地できないときは、隣へ(1段分まで上がれる)
-    if (nbTop > curTop + 1.05) return false;
+    // 2マス先に着地できないときは、隣へ
+    if (nbTop > this.jumpReach(curTop)) return false;
     p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true };
     p.x = nx; p.z = nz;
     return true;
   }
+
+  // 自分だけで跳び上がれる高さ: 床からは上がれない(床か沈みかけの低いところまで)。1段目からは2段目まで
+  jumpReach(curTop) { return curTop < 0.05 ? STEP_UP : curTop + 1.05; }
 
   // その場で向きだけ変える(移動しない)
   turn(pi, dirKey) {
@@ -1205,7 +1214,7 @@ export class Board {
     const nx = p.x + dir.dx, nz = p.z + dir.dz;
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
     const cur = this.topHeight(p.x, p.z), nb = this.topHeight(nx, nz);
-    if (nb > cur + STEP_UP && nb <= cur + 1.05) return true; // 段差を跳び乗る
+    if (nb > cur + STEP_UP && nb <= this.jumpReach(cur)) return true; // 段差を跳び乗る(1段目から2段目)
     // ダイスごと跳んで積む(隣が1段上)ときだけ試す。横や下へ移るだけの跳びは先読みでは省く
     return onDie && this.stack(nx, nz).length === 1 && Math.abs(nb - (this.baseHeight(s0) + 1)) < 0.05;
   }
