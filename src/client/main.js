@@ -274,7 +274,7 @@ function updateDice(board, now) {
       const e = easeInOut(t);
       m.material = materialsFor(d, false, d.kind);
       m.quaternion.identity();
-      m.position.set(wx(f.x + (d.x - f.x) * e), 0.5 + (board.baseHeight(d)) * e + Math.sin(t * Math.PI) * 0.7, wz(f.z + (d.z - f.z) * e));
+      m.position.set(wx(f.x + (d.x - f.x) * e), 0.5 + f.base + (board.baseHeight(d) - f.base) * e + Math.sin(t * Math.PI) * 0.7, wz(f.z + (d.z - f.z) * e));
     } else if (d.state === 'carried') {
       // 位置は updatePlayers で頭の上に合わせる
       m.material = materialsFor(d, false, d.kind);
@@ -1045,7 +1045,7 @@ function step(dt, nowSec) {
 
   if (mode === 'practice' && board && !paused && !settingsOpen && !board.gameOver && !(practiceCfg && !$('result').classList.contains('hidden'))) {
     const dir = input.heldDir();
-    if (dir && board.canAct(me)) board.move(me, screenToDir(dir));
+    if (dir && (board.canAct(me) || board.canRedirect(me))) board.move(me, screenToDir(dir));
     cpus.forEach((c, pi) => { if (c && board.players[pi].alive) { const a = c.think(board, pi, dt); if (a) board.doAct(pi, a); } });
     board.update(dt);
     handleEvents(board.events);

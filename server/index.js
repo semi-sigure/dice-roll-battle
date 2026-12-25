@@ -179,7 +179,7 @@ function tick() {
         continue;
       }
       const dir = s.queued || s.held;
-      if (dir && b.canAct(s.slot)) { b.move(s.slot, dir); s.queued = null; }
+      if (dir && (b.canAct(s.slot) || b.canRedirect(s.slot))) { b.move(s.slot, dir); s.queued = null; }
     }
     b.update(TICK);
     const alive = b.players.filter((p) => p.alive);

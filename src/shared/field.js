@@ -256,6 +256,7 @@ export class Board {
   movable(d) { return !d.jumbo && d.kind !== 'iron' && !this.isStuck(d); }
 
   move(pi, dirKey) {
+    if (this.canRedirect(pi) && DIRS[dirKey]) return this.redirectJump(pi, dirKey);
     if (!this.canAct(pi)) return false;
     const dir = DIRS[dirKey];
     if (!dir) return false;
@@ -392,42 +393,76 @@ export class Board {
     return true;
   }
 
-  // ジャンプ。方向なしならその場で。ダイスの上から同じ高さのダイスへ向かうと、ダイスといっしょに跳んで2段に積む
+  // ジャンプ。
+  // ・ダイスの上で跳ぶと、ダイスごと跳ぶ(目は変わらない)。着地したところで消える判定をする(つながれば消え、1ならハッピーワン)
+  //   方向なし → その場でダイスごと跳ぶ / 方向あり → ダイスごと隣へ(隣が1段上なら積む、同じ高さ・低いならそこへ移る)
+  // ・ダイスごと跳べないときは、自分だけ1段上まで跳び乗れる(1段目から2段目へも)
+  // ・その場で跳んでいる途中で方向を押すと、その方向へのジャンプに変わる
   jump(pi, dirKey = null) {
     if (!this.canAct(pi)) return false;
     const p = this.players[pi];
     if (p.carry != null) return false;
-    const sp = this.speedOf(p);
+    const dur = TIMING.jump / this.speedOf(p);
+    const curTop = this.topHeight(p.x, p.z);
+    const s = this.topDie(p.x, p.z);
+    const onDie = !!s && s.state === 'idle' && !s.anim && this.movable(s) && s.kind !== 'ghost';
+
     if (!dirKey || !DIRS[dirKey]) {
-      p.action = { fromX: p.x, fromZ: p.z, fromY: this.topHeight(p.x, p.z), elapsed: 0, dur: TIMING.jump / sp, ridingId: null, jump: true };
+      if (onDie) {
+        s.anim = { type: 'hop', dir: null, from: { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base: this.baseHeight(s) }, elapsed: 0, dur, by: pi };
+        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: s.id, jump: true, inPlace: true };
+      } else {
+        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true, inPlace: true };
+      }
       return true;
     }
+
     p.dir = dirKey;
     const dir = DIRS[dirKey];
     const nx = p.x + dir.dx, nz = p.z + dir.dz;
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
-    const curTop = this.topHeight(p.x, p.z);
     const nbTop = this.topHeight(nx, nz);
     const nbStack = this.stack(nx, nz);
     const nbDie = this.topDie(nx, nz);
-    const s = this.topDie(p.x, p.z);
     if (nbDie && (nbDie.kind === 'ghost' || nbDie.state === 'rising')) return false;
-    if (s && s.state === 'idle' && !s.anim && this.movable(s) && this.baseHeight(s) < 0.05 && this.stack(p.x, p.z).length === 1
-      && nbStack.length === 1 && nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim && Math.abs(nbTop - curTop) < 0.05) {
-      const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base: 0 };
-      this.removeFromCell(s);
-      s.x = nx; s.z = nz;
-      this.stack(nx, nz).push(s.id);
-      s.anim = { type: 'hop', dir: dirKey, from, elapsed: 0, dur: TIMING.jump / sp, by: pi };
-      p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: TIMING.jump / sp, ridingId: s.id, jump: true };
-      p.x = nx; p.z = nz;
-      this.events.push({ type: 'stack', x: nx, z: nz, player: pi });
-      return true;
+
+    // ダイスごと跳ぶ
+    if (onDie) {
+      const base = this.baseHeight(s);
+      const landOk = nbStack.length < 2 && (!nbDie || (nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim)) && nbTop <= base + 1.05 && !this.hasGhost(nx, nz);
+      if (landOk) {
+        const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
+        this.removeFromCell(s);
+        s.x = nx; s.z = nz;
+        this.stack(nx, nz).push(s.id);
+        s.anim = { type: 'hop', dir: dirKey, from, elapsed: 0, dur, by: pi };
+        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: s.id, jump: true };
+        p.x = nx; p.z = nz;
+        if (nbStack.length === 2) this.events.push({ type: 'stack', x: nx, z: nz, player: pi });
+        return true;
+      }
     }
-    if (nbTop > curTop + 1.05) return false; // 1段分まで跳び乗れる
-    p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: TIMING.jump / sp, ridingId: null, jump: true };
+    // 自分だけ跳ぶ(1段分まで上がれる)
+    if (nbTop > curTop + 1.05) return false;
+    p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true };
     p.x = nx; p.z = nz;
     return true;
+  }
+
+  // その場ジャンプの前半なら、方向を押すとそちらへのジャンプに切り替えられる
+  canRedirect(pi) {
+    const p = this.players[pi];
+    return !!p && p.alive && !(p.stun > 0) && !!p.action?.inPlace && p.action.elapsed < p.action.dur * 0.6;
+  }
+
+  redirectJump(pi, dirKey) {
+    const p = this.players[pi];
+    if (!this.canRedirect(pi)) return false;
+    const r = p.action.ridingId != null ? this.die(p.action.ridingId) : null;
+    if (r && r.anim && r.anim.dir === null) r.anim = null;
+    p.action = null;
+    if (this.jump(pi, dirKey)) return true;
+    return false;
   }
 
   // 目の前のダイスを持ち上げる。持っているときは投げる
@@ -469,14 +504,14 @@ export class Board {
     return true;
   }
 
-  // 投げる。向いている方向の3マス先まで飛び、目はランダムになる
+  // 投げる。向いている方向の、いちばん奥の置ける場所まで飛ぶ(相手の陣地にも)。目はランダムになる
   throwCarry(p) {
     const t = this.die(p.carry);
     const dir = DIRS[p.dir];
     let land = null;
-    for (let k = 3; k >= 1 && !land; k--) {
+    for (let k = 1; ; k++) {
       const x = p.x + dir.dx * k, z = p.z + dir.dz * k;
-      if (!this.inBounds(x, z)) continue;
+      if (!this.inBounds(x, z)) break;
       const s = this.stack(x, z);
       if (s.length < 2 && !(s.length && this.die(s[0]).jumbo) && !this.playerAt(x, z)) land = { x, z };
     }
@@ -954,6 +989,7 @@ export class Board {
   // act: 'N' などの移動 / 'jN' などのジャンプ / 'lift'(持ち上げ・投げ)
   doAct(pi, act) {
     if (act === 'lift') return this.lift(pi);
+    if (act === 'jC') return this.jump(pi, null);
     if (act[0] === 'j') return this.jump(pi, act[1]);
     return this.move(pi, act);
   }
@@ -972,13 +1008,17 @@ export class Board {
     }
     if (act[0] !== 'j') return true;
     if (p.carry != null) return false;
+    const s0 = this.topDie(p.x, p.z);
+    const onDie = !!s0 && s0.state === 'idle' && this.movable(s0) && s0.kind !== 'ghost';
+    // その場でダイスごと跳ぶのは、着地で消えそうなとき(隣に同じ目、または1で隣が沈みかけ)だけ試す
+    if (act === 'jC') return onDie && this.neighbors(s0).some((o) => (s0.t === 1 ? o.state === 'sinking' || o.state === 'fading' : o.t === s0.t));
     const dir = DIRS[act[1]];
     const nx = p.x + dir.dx, nz = p.z + dir.dz;
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
     const cur = this.topHeight(p.x, p.z), nb = this.topHeight(nx, nz);
     if (nb > cur + STEP_UP && nb <= cur + 1.05) return true; // 段差を跳び乗る
-    const s = this.topDie(p.x, p.z);
-    return !!s && Math.abs(nb - cur) < 0.05 && cur >= 0.95 && this.stack(nx, nz).length === 1 && this.stack(p.x, p.z).length === 1; // ダイスごと跳んで積む
+    // ダイスごと跳んで積む(隣が1段上)ときだけ試す。横や下へ移るだけの跳びは先読みでは省く
+    return onDie && this.stack(nx, nz).length === 1 && Math.abs(nb - (this.baseHeight(s0) + 1)) < 0.05;
   }
 
   simMove(pi, act) {

@@ -168,6 +168,64 @@ test('ダイスといっしょにジャンプ: 隣のダイスの上に積める
   assert.equal(b.topHeight(2, 1), 2);
 });
 
+test('ダイスの上でその場ジャンプ: ダイスごと跳び、着地で隣とつながっていれば消える', () => {
+  const b = vs();
+  put(b, 1, 1, 3); put(b, 2, 1, 3);
+  const s = put(b, 3, 1, 3); // 置いただけでは消える判定をしていない
+  place(b, 0, 3, 1);
+  assert.equal(s.state, 'idle');
+  assert.ok(b.jump(0, null));
+  assert.equal(s.x, 3); assert.equal(s.t, 3);
+  run(b, 0.6);
+  assert.equal(s.state, 'sinking');
+});
+
+test('ダイスの上でその場ジャンプ: 1が沈みかけのダイスの隣ならハッピーワン', () => {
+  const b = vs();
+  put(b, 0, 0, 2); const s2 = put(b, 1, 0, 2);
+  b.settle(s2, 0);
+  const one = put(b, 2, 0, 1);
+  const other = put(b, 5, 3, 1);
+  place(b, 0, 2, 0);
+  assert.ok(b.jump(0, null));
+  run(b, 0.6);
+  assert.equal(other.state, 'sinking');
+  assert.equal(one.state, 'idle'); // 足もとの1は残る
+});
+
+test('ダイスごと跳んで、低いところ(床)へ移る。目は変わらない', () => {
+  const b = vs();
+  put(b, 1, 1, 6); const top = put(b, 1, 1, 4);
+  place(b, 0, 1, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(top.x, 2); assert.equal(b.levelOf(top), 0); assert.equal(top.t, 4);
+  assert.equal(b.players[0].x, 2);
+});
+
+test('1段目から2段目へ自分だけ跳び乗れる(乗っているダイスが積めないとき)', () => {
+  const b = vs();
+  put(b, 1, 1, 5, 'iron'); // 鉄はいっしょに跳べない
+  put(b, 2, 1, 6); put(b, 2, 1, 6);
+  place(b, 0, 1, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(b.players[0].x, 2);
+  run(b, 1);
+  assert.equal(b.topHeight(2, 1), 2);
+});
+
+test('その場ジャンプの途中で方向を押すと、その方向へのジャンプに変わる', () => {
+  const b = vs();
+  put(b, 1, 1, 6);
+  place(b, 0, 0, 1);
+  assert.ok(b.jump(0, null));
+  b.update(0.05);
+  assert.equal(b.canAct(0), false);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(b.players[0].x, 1);
+  run(b, 1);
+  assert.equal(b.topHeight(1, 1), 1);
+});
+
 test('持ち上げ → 置く(目はそのまま)', () => {
   const b = vs();
   const d = put(b, 1, 1, 4);
@@ -183,18 +241,19 @@ test('持ち上げ → 置く(目はそのまま)', () => {
   assert.equal(b.players[0].x, 0); assert.equal(b.players[0].z, 1); // 自分は動かない
 });
 
-test('持ち上げ → 投げる(3マス先まで飛び、着地する)', () => {
+test('持ち上げ → 投げる(向いている方向のいちばん奥まで飛び、着地する)', () => {
   const b = vs();
   const d = put(b, 1, 1, 4);
+  put(b, 11, 1, 6); put(b, 11, 1, 6); // いちばん奥は2段で埋まっている
   place(b, 0, 0, 1);
   b.players[0].dir = 'E';
   b.lift(0);
   run(b, 0.3);
   assert.ok(b.lift(0));
-  assert.equal(d.x, 3);
+  assert.equal(d.x, 10); // 置ける中でいちばん奥
   run(b, 1.5);
   assert.equal(d.state, 'idle');
-  assert.equal(b.stack(3, 1)[0], d.id);
+  assert.equal(b.stack(10, 1)[0], d.id);
 });
 
 test('投げたダイスは境界の向こうへも飛ばせる', () => {
@@ -205,7 +264,7 @@ test('投げたダイスは境界の向こうへも飛ばせる', () => {
   b.lift(0);
   run(b, 0.3);
   assert.ok(b.lift(0));
-  assert.equal(d.x, 6);
+  assert.equal(d.x, 11);
   assert.equal(b.region(d.x, d.z), 1);
 });
 

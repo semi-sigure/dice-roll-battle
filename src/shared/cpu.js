@@ -9,7 +9,7 @@ export const CPU_LEVELS = {
 
 const DIRS = ['N', 'S', 'E', 'W'];
 // 先読みで試す手: 移動4方向 + ジャンプ4方向 + 持ち上げ(持っているときは投げる。持っているときの移動は「置く」)
-const ACTS = [...DIRS, 'jN', 'jS', 'jE', 'jW', 'lift'];
+const ACTS = [...DIRS, 'jN', 'jS', 'jE', 'jW', 'jC', 'lift'];
 
 // 盤面の良さ(pi のプレイヤーから見て)
 export function evaluate(b, pi, baseScore) {
