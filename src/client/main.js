@@ -354,7 +354,13 @@ function updateDice(board, now) {
       m.quaternion.identity();
       let y = d.state === 'falling' ? d.y + 0.5 : board.baseHeight(d) + d.h - 0.5;
       if (d.kind === 'ghost' && d.state === 'idle') y += 0.04 + Math.sin(now * 3 + d.id) * 0.04; // ゆうれいはふわふわ
-      m.position.set(wx(d.x), y, wz(d.z));
+      if (d.state === 'falling' && d.flight) {
+        // 投げたダイスは、放物線を描いて飛んでいく
+        const f = d.flight, k = Math.min(1, f.t / f.dur);
+        const ty = d.y + 0.5;
+        m.position.set(wx(f.fx + (d.x - f.fx) * k), f.fy + (ty - f.fy) * k + Math.sin(k * Math.PI) * 1.6, wz(f.fz + (d.z - f.fz) * k));
+        m.rotation.set(k * Math.PI * 2, 0, k * Math.PI);
+      } else m.position.set(wx(d.x), y, wz(d.z));
       if (d.state === 'fading') m.scale.setScalar(d.jumbo ? Math.max(0.01, d.fade) : Math.max(0.01, Math.min(1, d.fade / 0.2)));
     }
 

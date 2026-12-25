@@ -182,6 +182,41 @@ test('投げたダイスも、消えかけの2段目を上書きして着地す�
   assert.equal(b.stack(3, 1)[1], c.id);
 });
 
+test('氷ダイスは2段目に上がれない(ダイスごと跳んでも積めない・置けない・投げても床にだけ着地)。その場ジャンプはできる', () => {
+  const b = vs();
+  const ice = put(b, 1, 1, 4, 'ice');
+  put(b, 2, 1, 6);
+  place(b, 0, 1, 1);
+  assert.ok(b.jump(0, 'E')); // 自分だけ跳ぶ
+  assert.equal(ice.x, 1); assert.equal(b.levelOf(ice), 0);
+  run(b, 1);
+  place(b, 0, 1, 1);
+  assert.ok(b.jump(0, null)); // その場でダイスごと跳ぶのはできる
+  run(b, 1);
+  // 持っても、2段目には置けない
+  place(b, 0, 0, 1); b.players[0].dir = 'E';
+  assert.ok(b.lift(0)); run(b, 0.3);
+  b.players[0].x = 0; b.players[0].z = 1;
+  put(b, 0, 0, 6);
+  assert.equal(b.move(0, 'N'), false);
+});
+
+test('投げたダイスは、飛んでいるあいだも見えている(盤面から消えない)', () => {
+  const b = vs();
+  const d = put(b, 1, 1, 4);
+  place(b, 0, 0, 1); b.players[0].dir = 'E';
+  b.lift(0); run(b, 0.3);
+  assert.ok(b.lift(0));
+  assert.ok(b.dice.has(d.id));
+  assert.ok(d.flight);
+  run(b, 0.2);
+  assert.ok(d.flight && d.state === 'falling');
+  const c = Board.fromSnapshot(JSON.parse(JSON.stringify(b.snapshot())));
+  assert.ok(c.die(d.id).flight);
+  run(b, 2);
+  assert.equal(d.state, 'idle');
+});
+
 test('ゆうれいダイス: 上には乗れない・押せない', () => {
   const b = vs();
   put(b, 1, 1, 3, 'ghost');
