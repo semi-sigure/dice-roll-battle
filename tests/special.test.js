@@ -250,10 +250,12 @@ test('鉄ダイス: 転がせない・押せない・持ち上げられない(�
   const b = vs();
   const d = put(b, 1, 1, 3, 'iron');
   place(b, 0, 0, 1);
-  assert.equal(b.move(0, 'E'), false);
   b.players[0].dir = 'E';
   assert.equal(b.lift(0), false);
-  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E')); // 押せないので、上に乗る
+  assert.equal(d.x, 1);
+  assert.equal(b.players[0].x, 1);
+  run(b, 1);
   b.move(0, 'E'); // 乗っていても転がらず、床に降りる
   assert.equal(d.x, 1);
   assert.equal(b.players[0].x, 2);
@@ -264,7 +266,10 @@ test('磁石ダイス: 鉄ダイスにくっついていると動かない', () 
   const m = put(b, 1, 1, 3, 'magnet');
   place(b, 0, 0, 1);
   put(b, 1, 2, 6, 'iron');
-  assert.equal(b.move(0, 'E'), false);
+  assert.ok(b.move(0, 'E')); // 押せないので上に乗る
+  assert.equal(m.x, 1);
+  run(b, 1);
+  place(b, 0, 0, 1);
   b.removeDie(b.die(b.stack(1, 2)[0]));
   assert.ok(b.move(0, 'E'));
   assert.equal(m.x, 2);
@@ -283,16 +288,35 @@ test('鉄ダイスが落ちてきて潰されると気絶し、そのあいだ�
   assert.ok(b.move(0, 'E'));
 });
 
-test('ジャンプ: 床から1段上のダイスへ跳び乗れる(歩きでは乗れない)', () => {
+test('方向を押しながらジャンプすると、隣を飛び越えて2マス先へ(間にダイスがあっても)', () => {
   const b = vs();
-  put(b, 1, 1, 3);
+  put(b, 1, 1, 3); put(b, 1, 1, 6); // 間に2段
+  place(b, 0, 0, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(b.players[0].x, 2);
+  run(b, 1);
+  // 2マス先が1段上のダイスなら、その上に着地できる
+  put(b, 4, 1, 5);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(b.players[0].x, 4);
+  run(b, 1);
+  assert.equal(b.topHeight(4, 1), 1);
+});
+
+test('2マス先に着地できないときは、隣へ跳ぶ', () => {
+  const b = vs();
+  put(b, 2, 1, 6); put(b, 2, 1, 6); // 2マス先は2段で高すぎる
   place(b, 0, 0, 1);
   assert.ok(b.jump(0, 'E'));
   assert.equal(b.players[0].x, 1);
-  run(b, 1);
-  // 2段の上へも1段分なら跳べる
-  put(b, 2, 1, 6); put(b, 2, 1, 6);
-  assert.ok(b.jump(0, 'E'));
+});
+
+test('隣の1段上のダイスには、移動するだけで乗れる(押せないとき)', () => {
+  const b = vs();
+  put(b, 1, 1, 6); put(b, 2, 1, 6); put(b, 2, 1, 6);
+  put(b, 3, 1, 6); put(b, 3, 1, 6); // 押した先がふさがっている
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E')); // 1段目の上から、押せない2段へは乗る
   assert.equal(b.players[0].x, 2);
   run(b, 1);
   assert.equal(b.topHeight(2, 1), 2);
@@ -373,11 +397,12 @@ test('1段目から2段目へ自分だけ跳び乗れる(乗っているダイ�
   const b = vs();
   put(b, 1, 1, 5, 'iron'); // 鉄はいっしょに跳べない
   put(b, 2, 1, 6); put(b, 2, 1, 6);
+  put(b, 3, 1, 6); put(b, 3, 1, 6); put(b, 4, 1, 6); put(b, 4, 1, 6); put(b, 4, 1, 6);
   place(b, 0, 1, 1);
-  assert.ok(b.jump(0, 'E'));
-  assert.equal(b.players[0].x, 2);
+  assert.ok(b.jump(0, 'E')); // 2マス先(3,1)も2段なので、そこへ飛び越える
+  assert.equal(b.players[0].x, 3);
   run(b, 1);
-  assert.equal(b.topHeight(2, 1), 2);
+  assert.equal(b.topHeight(3, 1), 2);
 });
 
 test('その場ジャンプの途中で方向を押すと、その方向へのジャンプに変わる', () => {
@@ -388,9 +413,7 @@ test('その場ジャンプの途中で方向を押すと、その方向への�
   b.update(0.05);
   assert.equal(b.canAct(0), false);
   assert.ok(b.move(0, 'E'));
-  assert.equal(b.players[0].x, 1);
-  run(b, 1);
-  assert.equal(b.topHeight(1, 1), 1);
+  assert.equal(b.players[0].x, 2); // 方向つきのジャンプになり、隣を飛び越える
 });
 
 test('その場で向きだけ変えられる(移動しない)', () => {

@@ -311,9 +311,14 @@ export class Board {
     }
 
     if (nbTop > curTop + STEP_UP) {
-      // 目の前のダイスを押す(床からは1段目、1段目の上からは2段目)
-      if (curTop < 0.05 && nbStack.length === 1) return this.tryPush(p, nx, nz, dirKey, 0);
-      if (Math.abs(curTop - 1) < 0.05 && nbStack.length === 2) return this.tryPush(p, nx, nz, dirKey, 1);
+      // 目の前のダイスを押す(床からは1段目、1段目の上からは2段目)。押せなければ、1段上までなら自動で乗る
+      if (curTop < 0.05 && nbStack.length === 1 && this.tryPush(p, nx, nz, dirKey, 0)) return true;
+      if (Math.abs(curTop - 1) < 0.05 && nbStack.length === 2 && this.tryPush(p, nx, nz, dirKey, 1)) return true;
+      if (nbTop <= curTop + 1.05 && nbDie && nbDie.kind !== 'ghost' && nbDie.state !== 'rising') {
+        this.startPlayerMove(p, nx, nz, TIMING.jump);
+        p.action.jump = true;
+        return true;
+      }
       return false;
     }
     if (nbDie && nbDie.kind === 'ghost' && nbDie.state !== 'sinking') return false; // ゆうれいダイスには乗れない
@@ -491,7 +496,18 @@ export class Board {
         return true;
       }
     }
-    // 自分だけ跳ぶ(1段分まで上がれる)
+    // 自分だけ跳ぶ: 隣のマスを飛び越えて2マス先へ(間にダイスがあってもよい)。着地は1段上まで
+    const fx = p.x + dir.dx * 2, fz = p.z + dir.dz * 2;
+    if (this.inBounds(fx, fz) && this.region(fx, fz) === pi) {
+      const fTop = this.topHeight(fx, fz);
+      const fDie = this.topDie(fx, fz);
+      if (fTop <= curTop + 1.05 && !(fDie && (fDie.kind === 'ghost' || fDie.state === 'rising'))) {
+        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: dur * 1.3, ridingId: null, jump: true };
+        p.x = fx; p.z = fz;
+        return true;
+      }
+    }
+    // 2マス先に着地できないときは、隣へ(1段分まで上がれる)
     if (nbTop > curTop + 1.05) return false;
     p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true };
     p.x = nx; p.z = nz;

@@ -63,11 +63,15 @@ test('床から押すとスライドし、目は変わらない', () => {
   assert.equal(d.x, 2); assert.equal(d.t, 5); assert.equal(f.player.x, 1);
 });
 
-test('押した先がふさがっていると押せない', () => {
+test('押した先がふさがっていると押せず、そのダイスに自動で乗る', () => {
   const f = emptyField();
-  put(f, 1, 0, 5); put(f, 2, 0, 3);
+  const a = put(f, 1, 0, 5); put(f, 2, 0, 3);
   f.player.x = 0; f.player.z = 0;
-  assert.equal(f.move('E'), false);
+  assert.ok(f.move('E'));
+  assert.equal(a.x, 1);
+  assert.equal(f.player.x, 1);
+  run(f, 0.6);
+  assert.equal(f.topHeight(f.player.x, f.player.z), 1);
 });
 
 test('同じ高さのダイスへは歩いて渡る', () => {
