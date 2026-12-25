@@ -142,24 +142,48 @@ test('1はふつうの方法では消えない', () => {
   assert.equal(a.state, 'idle');
 });
 
-test('予約チェイン: 沈むダイスの上に同じ目が乗っていると自動でチェイン、スコア2倍', () => {
+test('半分沈んだ1段目は透明になり、転がしてきたダイスで潰せる(同じ目ならチェイン)', () => {
   const f = emptyField();
   put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
   f.settle(b, true);
-  run(f, TIMING.sink * 0.6); // 半分以上沈んだ
+  run(f, TIMING.sink * 0.55);
   assert.ok(b.h <= 0.5);
-  // 2の上に、2のダイスを転がして乗せる(東から西へ)
   const r = put(f, 2, 0, 5);
-  Object.assign(r, { t: 5, n: 1, e: 2 }); // 西へ転がすと上は e=2
-  assert.equal(rollOrientation(r, 'W').t, 2);
+  Object.assign(r, { t: 5, n: 1, e: 2 }); // 西へ転がすと上は 2
   f.player.x = 2; f.player.z = 0;
-  assert.ok(f.move('W'));
-  assert.equal(f.stack(1, 0).length, 2);
   const before = f.score;
-  run(f, TIMING.sink);
-  assert.equal(r.state, 'sinking');
+  assert.ok(f.move('W'));
+  assert.ok(!f.dice.has(b.id)); // 潰された
+  assert.equal(f.stack(1, 0)[0], r.id);
+  run(f, 0.3);
+  assert.equal(r.state, 'sinking'); // (0,0) の沈みかけの2とつながってチェイン
   assert.equal(r.chain, 2);
-  assert.equal(f.score - before, 2 * 1 * 2 * 2);
+  assert.equal(f.score - before, 2 * 2 * 2);
+});
+
+test('沈みかけの上のダイスは、透明になったとき自動で落ちて下を潰す。条件を満たせば予約チェイン(2倍)', () => {
+  const f = emptyField();
+  put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
+  f.settle(b, true);
+  const top = f.addDie(1, 0, 'idle', 1);
+  Object.assign(top, { t: 2, n: 1, e: 3 });
+  const before = f.score;
+  run(f, TIMING.sink * 0.55);
+  assert.ok(!f.dice.has(b.id));
+  assert.equal(f.levelOf(top), 0);
+  assert.equal(top.state, 'sinking');
+  assert.equal(f.score - before, 2 * 2 * 2 * 2); // 目2 × リンク2 × 2チェイン × 2倍
+});
+
+test('落ちたダイスが条件を満たさなければ、チェインにならずに残る', () => {
+  const f = emptyField();
+  put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
+  f.settle(b, true);
+  const top = f.addDie(1, 0, 'idle', 1);
+  Object.assign(top, { t: 5, n: 1, e: 3 });
+  run(f, TIMING.sink * 0.55);
+  assert.equal(f.levelOf(top), 0);
+  assert.equal(top.state, 'idle');
 });
 
 test('沈みかけが高いうちは上に転がせない(段差で止まり、歩きにもならない)', () => {

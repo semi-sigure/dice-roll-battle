@@ -350,7 +350,9 @@ function updateDice(board, now) {
       m.material = materialsFor(d, false, d.kind);
       m.quaternion.identity();
     } else {
-      m.material = materialsFor(d, d.state === 'ghost', d.kind);
+      // せり上がり前半と、半分以上沈んだ1段目(潰せる)は透明に
+      const clear = d.state === 'ghost' || (d.state === 'sinking' && !d.jumbo && d.h <= 0.5);
+      m.material = materialsFor(d, clear, clear ? null : d.kind);
       m.quaternion.identity();
       let y = d.state === 'falling' ? d.y + 0.5 : board.baseHeight(d) + d.h - 0.5;
       if (d.kind === 'ghost' && d.state === 'idle') y += 0.04 + Math.sin(now * 3 + d.id) * 0.04; // ゆうれいはふわふわ

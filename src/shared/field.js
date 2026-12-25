@@ -47,7 +47,7 @@ export const STRONG_MULT = { strong: 1.5, all: 1.2 }; // 得意目で消した�
 export const STUN_TIME = 3; // 鉄ダイスに潰されたときの気絶の秒数
 
 const STEP_UP = 0.5; // これ以下の段差なら歩いて上れる
-const ROLL_ONTO = 0.5; // 沈みかけのダイスがこの高さ以下なら上に転がして乗せられる
+const CLEAR_AT = 0.5; // 1段目の沈みかけは、この高さまで沈むと透明になり、潰せる
 const DROP_HEIGHT = 8;
 const GRAVITY = 28;
 const SLOW_FALL = 2.5; // 2段目に自動で降ってくるダイスの落ちる速さ(上限)
@@ -331,7 +331,7 @@ export class Board {
       const lower = this.die(s[0]);
       if (lower.jumbo || lower.anim) return { ok: false };
       if (lower.kind === 'ghost' && lower.state === 'idle' && base < 0.05) return { ok: true, swap: lower };
-      if (lower.state === 'sinking' && lower.h <= ROLL_ONTO) return { ok: true };
+      if (this.isClear(lower)) return { ok: base < 0.05 || base >= 0.99, crush: true }; // 透明な沈みかけは潰して入る
       // 2段目のダイスは、1段目のダイスの上を転がっていける(ゆうれいの上には乗れない)
       if (lower.state === 'idle' && lower.h >= 0.99 && base >= 0.99 && lower.kind !== 'ghost') return { ok: true };
     }
@@ -353,6 +353,7 @@ export class Board {
     const sp = this.speedOf(p);
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
+    this.crush(nx, nz);
     if (swap) this.swapGhost(swap, from.x, from.z, dirKey, p.idx);
     d.x = nx; d.z = nz;
     Object.assign(d, rollOrientation(d, dirKey));
@@ -372,7 +373,7 @@ export class Board {
       if (!this.inBounds(tx, tz) || this.hasGhost(tx, tz)) break;
       if (riding && this.region(tx, tz) !== p.idx) break; // 乗っているときは自分のフィールドの中だけ
       if (!riding && this.playerAt(tx, tz)) break;
-      const ts = this.stack(tx, tz);
+      const ts = this.clearAt(tx, tz) ? [] : this.stack(tx, tz);
       if (upper) {
         if (ts.length === 0) { x = tx; z = tz; k++; break; } // 端から落ちて1段目になり、そこで止まる
         const under = this.die(ts[0]);
@@ -385,6 +386,7 @@ export class Board {
     const sp = this.speedOf(p);
     const dur = (0.12 + 0.09 * k) / sp;
     this.removeFromCell(d);
+    for (let i = 1; i <= k; i++) this.crush(from.x + dir.dx * i, from.z + dir.dz * i);
     d.x = x; d.z = z;
     this.stack(x, z).push(d.id);
     d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur, by: p.idx };
@@ -418,15 +420,16 @@ export class Board {
     let swap = null;
     if (upper) {
       // 2段目のダイスは、隣の1段目のダイスの上へ(隣が空なら床に落ちる)
-      if (ts.length === 1) {
+      if (ts.length === 1 && !this.clearAt(tx, tz)) {
         const u = this.die(ts[0]);
         if (u.jumbo || u.state !== 'idle' || u.anim || u.h < 0.99 || u.kind === 'ghost') return false;
-      } else if (ts.length !== 0 || this.hasGhost(tx, tz)) return false;
+      } else if ((ts.length !== 0 && !this.clearAt(tx, tz)) || this.hasGhost(tx, tz)) return false;
     } else if (ts.length === 1 && this.die(ts[0]).kind === 'ghost' && this.die(ts[0]).state === 'idle' && !this.die(ts[0]).anim) swap = this.die(ts[0]);
-    else if (ts.length > 0) return false;
+    else if (ts.length > 0 && !this.clearAt(tx, tz)) return false;
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
     if (swap) this.swapGhost(swap, x, z, dirKey, p.idx);
+    this.crush(tx, tz);
     d.x = tx; d.z = tz;
     this.stack(tx, tz).push(d.id);
     d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur: TIMING.push / this.speedOf(p), by: p.idx };
@@ -470,12 +473,14 @@ export class Board {
     // ダイスごと跳ぶ
     if (onDie) {
       const base = this.baseHeight(s);
-      const landOk = nbStack.length < 2 && (!nbDie || (nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim)) && nbTop <= base + 1.05 && !this.hasGhost(nx, nz)
+      const clear = this.clearAt(nx, nz);
+      const landOk = nbStack.length < 2 && (!nbDie || clear || (nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim)) && nbTop <= base + 1.05 && !this.hasGhost(nx, nz)
         && !(s.kind === 'ice' && nbStack.length === 1 && nbTop > base + 0.5); // 氷は2段目に上がれない
       if (landOk) {
         const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
-        const up = nbStack.length === 1 && nbTop > base + 0.5; // 1段上へ積むときは、ダイスが転がって上の目が変わる
+        const up = nbStack.length === 1 && !clear && nbTop > base + 0.5; // 1段上へ積むときは、ダイスが転がって上の目が変わる
         this.removeFromCell(s);
+        this.crush(nx, nz);
         s.x = nx; s.z = nz;
         if (up) Object.assign(s, rollOrientation(s, dirKey));
         this.stack(nx, nz).push(s.id);
@@ -537,6 +542,18 @@ export class Board {
     return true;
   }
 
+  // 1段目の沈みかけで、透明になったもの(潰せる)
+  isClear(d) { return !!d && d.state === 'sinking' && !d.jumbo && d.h <= CLEAR_AT; }
+  clearAt(x, z) { const s = this.stack(x, z); return s.length === 1 && this.isClear(this.die(s[0])) ? this.die(s[0]) : null; }
+
+  // 透明になった沈みかけを潰す(取り除く)
+  crush(x, z) {
+    const c = this.clearAt(x, z);
+    if (!c) return;
+    this.removeDie(c);
+    this.events.push({ type: 'crush', x, z });
+  }
+
   // 2段目の消えかけのダイス(上書きできる)
   overwritable(x, z) {
     const s = this.stack(x, z);
@@ -546,7 +563,10 @@ export class Board {
   }
 
   // 置く・投げるときの着地の高さ(消えかけの2段目は上書きするので数えない)
-  landHeight(x, z) { return this.overwritable(x, z) ? this.topHeight(x, z) - 1 : this.topHeight(x, z); }
+  landHeight(x, z) {
+    if (this.clearAt(x, z)) return 0; // 透明な沈みかけは潰して床に着く
+    return this.overwritable(x, z) ? this.topHeight(x, z) - 1 : this.topHeight(x, z);
+  }
 
   // 消えかけの2段目を上書きして取り除く
   overwrite(x, z) {
@@ -574,13 +594,15 @@ export class Board {
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== p.idx) return false;
     const s = this.stack(nx, nz);
     const ow = this.overwritable(nx, nz); // 消えかけの2段目には、目に関係なく上書きして置ける
-    const nbDie = ow ? this.die(s[0]) : this.topDie(nx, nz);
+    const clear = this.clearAt(nx, nz); // 透明な沈みかけは潰して置ける
+    const nbDie = clear ? null : ow ? this.die(s[0]) : this.topDie(nx, nz);
     if ((s.length >= 2 && !ow) || (nbDie && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
     if (t.kind === 'ice' && this.landHeight(nx, nz) > 0.05) return false; // 氷は2段目に置けない
     // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
     const diff = this.topHeight(p.x, p.z) - this.landHeight(nx, nz);
     if (Math.abs(diff) > 0.05 && Math.abs(diff - 1) > 0.05) return false;
     if (ow) this.overwrite(nx, nz);
+    this.crush(nx, nz);
     t.state = 'idle'; t.h = 1; delete t.carrier;
     t.x = nx; t.z = nz;
     s.push(t.id);
@@ -599,7 +621,7 @@ export class Board {
       const x = p.x + dir.dx * k, z = p.z + dir.dz * k;
       if (!this.inBounds(x, z)) break;
       const s = this.stack(x, z);
-      let ok = (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) || this.overwritable(x, z);
+      let ok = (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) || this.overwritable(x, z) || this.clearAt(x, z);
       if (t.kind === 'ice' && this.landHeight(x, z) > 0.05) ok = false; // 氷は床にしか着地しない
       if (ok && !this.playerAt(x, z)) land = { x, z };
     }
@@ -669,6 +691,7 @@ export class Board {
         case 'sinking': {
           const before = d.h;
           d.h -= dt / (d.jumbo ? TIMING.jumboSink : TIMING.sink);
+          if (!d.jumbo && before > CLEAR_AT && d.h <= CLEAR_AT) { this.dropThrough(d); break; }
           // 原作の仕様: ジャンボが半分以上沈んだ瞬間、内部のチェイン数が1に戻る
           if (d.jumbo && before > 0.5 && d.h <= 0.5) d.chain = 1;
           if (d.h <= 0) { if (d.jumbo) this.removeDie(d); else this.finishSink(d); }
@@ -783,6 +806,20 @@ export class Board {
         if (this.gameOver || this.players.length === 1) this.events.push({ type: 'gameover' });
       }
     });
+  }
+
+  // 透明になった沈みかけの上のダイスは、自動で落ちて下を潰す。
+  // 落ちたダイスは、同じ目で条件を満たせばチェイン(予約チェインとしてスコア2倍)
+  dropThrough(d) {
+    const s = this.stack(d.x, d.z);
+    if (s.length < 2) return;
+    const upper = this.die(s[1]);
+    if (!upper || upper.state !== 'idle' || upper.anim) return;
+    const owner = d.owner ?? this.region(d.x, d.z);
+    this.removeDie(d);
+    this.events.push({ type: 'crush', x: upper.x, z: upper.z });
+    this.settle(upper, owner, 2);
+    if (upper.state === 'sinking') this.events.push({ type: 'reserve', x: upper.x, z: upper.z, chain: upper.chain, player: owner });
   }
 
   finishSink(d) {
@@ -917,9 +954,10 @@ export class Board {
       return;
     }
     const thrown = d.thrownBy != null;
-    const top = thrown ? this.landHeight(d.x, d.z) : this.topHeight(d.x, d.z);
+    const top = thrown ? this.landHeight(d.x, d.z) : (this.clearAt(d.x, d.z) ? 0 : this.topHeight(d.x, d.z));
     if (d.y > top) return;
     if (thrown) this.overwrite(d.x, d.z); // 投げたダイスは消えかけの2段目を上書きする
+    this.crush(d.x, d.z); // 透明な沈みかけは潰す
     const s = this.stack(d.x, d.z);
     if (s.length >= 2 || (s.length && this.die(s[0]).jumbo)) {
       // 着地先が埋まっていたら消える
@@ -1024,7 +1062,7 @@ export class Board {
     }
   }
 
-  settle(d, by) {
+  settle(d, by, mult = 1) {
     if (!this.dice.has(d.id) || d.state !== 'idle' || d.anim) return;
     const lv = this.levelOf(d);
     if (lv < 0) return;
@@ -1048,12 +1086,12 @@ export class Board {
       const chain = Math.max(...active.map((o) => o.chain)) + 1;
       for (const o of fresh) this.vanish(o, chain, owner);
       const snatch = active.some((o) => o.owner != null && o.owner !== owner);
-      this.addScore(owner, d.t, links, chain, 1, fresh.length);
+      this.addScore(owner, d.t, links, chain, mult, fresh.length);
       this.events.push({ type: 'chain', x: d.x, z: d.z, chain, value: d.t, player: owner, snatch });
     } else if (active.length === 0 && comp.length >= d.t) {
       // バニッシュに必要な個数は、ジャンボも1個として数える
       for (const o of comp) this.vanish(o, 1, owner);
-      this.addScore(owner, d.t, links, 1, 1, comp.length);
+      this.addScore(owner, d.t, links, 1, mult, comp.length);
       this.events.push({ type: 'vanish', x: d.x, z: d.z, value: d.t, links, player: owner });
     }
   }
@@ -1274,5 +1312,5 @@ export class Field extends Board {
   set spawnTimer(v) { this.regions[0].spawnTimer = v; this.regions[0].dropTimer = Math.max(this.regions[0].dropTimer, v); }
   canAct() { return super.canAct(0); }
   move(dir) { return super.move(0, dir); }
-  settle(d, by) { return super.settle(d, by === true ? 0 : by === false ? null : by); }
+  settle(d, by, mult) { return super.settle(d, by === true ? 0 : by === false ? null : by, mult); }
 }
