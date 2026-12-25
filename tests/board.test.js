@@ -306,4 +306,20 @@ test('ジャンボダイスはマップ上に1つだけ。出ているあいだ�
   assert.ok(!b.players[0].happyDone); // 次に持ち越し
 });
 
+test('6のジャンボを消したら、次は2のジャンボ(消した人の次の人へ)', () => {
+  const b = vs();
+  b.dropJumbo(1, 6);
+  run(b, 2);
+  const j = [...b.dice.values()].find((d) => d.jumbo);
+  // ジャンボの隣に6を5個(縦4+1)並べて消す
+  const nx = j.x === 6 ? j.x + 2 : j.x - 1;
+  for (let z = 0; z < 4; z++) put(b, nx, z, 6);
+  const nx2 = nx + (nx > j.x ? 1 : -1);
+  b.settle(put(b, nx2, 0, 6), 1);
+  assert.equal(j.state, 'sinking');
+  const next = b.pending.find((a) => a.jumbo);
+  assert.equal(next.jumbo, 2);
+  assert.equal(next.to, 2); // 消したのはプレイヤー1 → 次はプレイヤー2
+});
+
 console.log(`\n${passed} tests passed`);

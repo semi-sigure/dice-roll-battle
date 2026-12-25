@@ -85,6 +85,36 @@ test('2段目の氷ダイスも、1段目のダイスの上を滑る(端では�
   assert.equal(b.players[0].x, 4);
 });
 
+test('1段目のダイスの上から、隣の2段目のダイスを押せる(1段目の上へ、空なら床へ落ちる)', () => {
+  const b = vs();
+  put(b, 1, 1, 6);              // 自分が乗る
+  put(b, 2, 1, 6); const u = put(b, 2, 1, 3); // 2段
+  put(b, 3, 1, 5);              // 押した先の1段目
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(u.x, 3); assert.equal(b.levelOf(u), 1); assert.equal(u.t, 3);
+  assert.equal(b.players[0].x, 2);
+  run(b, 1);
+  // もう一度: 先が空なら床に落ちる
+  assert.ok(b.move(0, 'E'));
+  run(b, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(u.x, 4); assert.equal(b.levelOf(u), 0);
+});
+
+test('乗っているダイスと同じ段の、隣のダイスも持ち上げられる・同じ段に置ける', () => {
+  const b = vs();
+  put(b, 1, 1, 6);
+  const t = put(b, 2, 1, 4);
+  place(b, 0, 1, 1);
+  b.players[0].dir = 'E';
+  assert.ok(b.lift(0));
+  assert.equal(t.state, 'carried');
+  run(b, 0.3);
+  assert.ok(b.move(0, 'N')); // 1段下(床)の (1,0) に置く
+  assert.equal(t.x, 1); assert.equal(t.z, 0); assert.equal(b.levelOf(t), 0);
+});
+
 test('ゆうれいダイス: 上には乗れない・押せない', () => {
   const b = vs();
   put(b, 1, 1, 3, 'ghost');

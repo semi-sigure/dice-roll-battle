@@ -311,8 +311,9 @@ export class Board {
     }
 
     if (nbTop > curTop + STEP_UP) {
-      // 床の上から、目の前のダイスを押す
-      if (curTop < 0.05 && nbStack.length === 1) return this.tryPush(p, nx, nz, dirKey);
+      // 目の前のダイスを押す(床からは1段目、1段目の上からは2段目)
+      if (curTop < 0.05 && nbStack.length === 1) return this.tryPush(p, nx, nz, dirKey, 0);
+      if (Math.abs(curTop - 1) < 0.05 && nbStack.length === 2) return this.tryPush(p, nx, nz, dirKey, 1);
       return false;
     }
     if (nbDie && nbDie.kind === 'ghost' && nbDie.state !== 'sinking') return false; // ゆうれいダイスには乗れない
@@ -397,9 +398,17 @@ export class Board {
     return true;
   }
 
-  tryPush(p, x, z, dirKey) {
-    const d = this.die(this.stack(x, z)[0]);
-    if (d.state !== 'idle' || d.anim || d.h < 0.99 || !this.movable(d) || d.kind === 'ghost') return false;
+  // 押す。床からは1段目のダイスを、1段目のダイスの上からは隣の2段目のダイスを押せる
+  tryPush(p, x, z, dirKey, footY = 0) {
+    const st = this.stack(x, z);
+    const upper = footY >= 0.95;
+    if (upper) {
+      if (st.length !== 2) return false;
+      const under = this.die(st[0]);
+      if (under.jumbo || under.state !== 'idle' || under.h < 0.99) return false;
+    } else if (st.length !== 1) return false;
+    const d = this.die(st[upper ? 1 : 0]);
+    if (d.jumbo || d.state !== 'idle' || d.anim || d.h < 0.99 || !this.movable(d) || d.kind === 'ghost') return false;
     if (d.kind === 'ice') return this.slideIce(p, d, dirKey, false);
     const dir = DIRS[dirKey];
     const tx = x + dir.dx, tz = z + dir.dz;
@@ -407,9 +416,15 @@ export class Board {
     if (!this.inBounds(tx, tz) || this.playerAt(tx, tz)) return false;
     const ts = this.stack(tx, tz);
     let swap = null;
-    if (ts.length === 1 && this.die(ts[0]).kind === 'ghost' && this.die(ts[0]).state === 'idle' && !this.die(ts[0]).anim) swap = this.die(ts[0]);
+    if (upper) {
+      // 2段目のダイスは、隣の1段目のダイスの上へ(隣が空なら床に落ちる)
+      if (ts.length === 1) {
+        const u = this.die(ts[0]);
+        if (u.jumbo || u.state !== 'idle' || u.anim || u.h < 0.99 || u.kind === 'ghost') return false;
+      } else if (ts.length !== 0 || this.hasGhost(tx, tz)) return false;
+    } else if (ts.length === 1 && this.die(ts[0]).kind === 'ghost' && this.die(ts[0]).state === 'idle' && !this.die(ts[0]).anim) swap = this.die(ts[0]);
     else if (ts.length > 0) return false;
-    const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: 0 };
+    const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
     if (swap) this.swapGhost(swap, x, z, dirKey, p.idx);
     d.x = tx; d.z = tz;
@@ -525,6 +540,8 @@ export class Board {
   liftReach(t, footY) {
     const base = this.baseHeight(t);
     if (Math.abs(base - footY) <= 0.05) return true;
+    // 乗っているダイスと同じ段の、隣のダイス(上に何も乗っていないもの)
+    if (Math.abs(base + 1 - footY) <= 0.05 && t.h >= 0.99) return true;
     const lower = this.stack(t.x, t.z)[0] !== t.id ? this.die(this.stack(t.x, t.z)[0]) : null;
     return !!lower && lower.state === 'sinking' && footY > base - 1.05 && footY < base + 1.05;
   }
@@ -538,7 +555,9 @@ export class Board {
     const s = this.stack(nx, nz);
     const nbDie = this.topDie(nx, nz);
     if (s.length >= 2 || (nbDie && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
-    if (Math.abs(this.topHeight(nx, nz) - this.topHeight(p.x, p.z)) > 0.05) return false;
+    // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
+    const diff = this.topHeight(p.x, p.z) - this.topHeight(nx, nz);
+    if (Math.abs(diff) > 0.05 && Math.abs(diff - 1) > 0.05) return false;
     t.state = 'idle'; t.h = 1; delete t.carrier;
     t.x = nx; t.z = nz;
     s.push(t.id);
@@ -961,7 +980,8 @@ export class Board {
     if (o.jumbo) {
       o.state = 'sinking'; o.h = 1;
       this.events.push({ type: 'jumboVanish', player: owner, v: o.t });
-      this.sendJumbo(owner, o.t + 1);
+      // 消した人の次のプレイヤーへ、1つ大きい目のジャンボ(6を消したら2に戻る)
+      this.sendJumbo(owner, o.t >= 6 ? 2 : o.t + 1);
     } else if (this.levelOf(o) === 0) {
       o.state = 'sinking'; o.h = 1;
     } else {
