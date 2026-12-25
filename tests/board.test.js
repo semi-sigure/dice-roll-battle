@@ -9,7 +9,7 @@ function test(name, fn) { fn(); passed++; console.log('ok -', name); }
 const GRID = [{ x0: 0, z0: 0, w: 6, d: 4 }, { x0: 6, z0: 0, w: 6, d: 4 }, { x0: 6, z0: 4, w: 6, d: 4 }, { x0: 0, z0: 4, w: 6, d: 4 }];
 function vs(n = 4) {
   const b = new Board({ seed: 5, width: 12, depth: n > 2 ? 8 : 4, regions: GRID.slice(0, n), initialDice: 0 });
-  for (const r of b.regions) r.spawnTimer = 9999;
+  for (const r of b.regions) { r.spawnTimer = 9999; r.dropTimer = 9999; }
   b.spawnInterval = () => 9999;
   // テストの邪魔にならないよう、各プレイヤーを外側の角に置く
   [[0, 3], [11, 3], [11, 7], [0, 7]].slice(0, n).forEach(([x, z], i) => { b.players[i].x = x; b.players[i].z = z; });

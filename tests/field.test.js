@@ -14,6 +14,7 @@ function emptyField() {
   const f = new Field({ seed: 1, initialDice: 0 });
   f.spawnTimer = 9999;
   f.spawnInterval = () => 9999;
+  f.dropInterval = () => 9999;
   return f;
 }
 function put(f, x, z, t, n = null) {
@@ -186,6 +187,28 @@ test('せり上がりはプレイヤーのいるマスには出ない', () => {
     const c = f.randomEmptyCell();
     assert.ok(!(c.x === 0 && c.z === 0));
   }
+});
+
+test('2段目は、予兆のあと自動で上から降ってくる', () => {
+  const f = emptyField();
+  const base = put(f, 2, 2, 5);
+  f.regions[0].dropTimer = 0;
+  f.dropInterval = () => 9999;
+  f.update(0.01);
+  const w = f.warnings.find((q) => q.kind === 'drop');
+  assert.ok(w && w.x === 2 && w.z === 2);
+  run(f, TIMING.dropWarn + 1.5);
+  assert.equal(f.stack(2, 2).length, 2);
+  assert.equal(f.topHeight(2, 2), 2);
+  assert.equal(f.stack(2, 2)[0], base.id);
+});
+
+test('自動の落下は、1段だけのダイスの上にしか予兆を出さない(床や2段の上には出さない)', () => {
+  const f = emptyField();
+  put(f, 0, 0, 5); put(f, 0, 0, 6);
+  f.regions[0].dropTimer = 0;
+  f.update(0.01);
+  assert.equal(f.warnings.filter((q) => q.kind === 'drop').length, 0);
 });
 
 test('同じシードなら同じ盤面になる', () => {

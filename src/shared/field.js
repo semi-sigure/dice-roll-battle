@@ -19,6 +19,7 @@ export const TIMING = {
   lift: 0.18,
   rise: 2.2, // せり上がりにかかる秒数
   warn: 1.3, // 雷の予兆からせり上がり開始までの秒数
+  dropWarn: 1.5, // 2段目に降ってくるダイスの予兆から落下開始までの秒数
   ghost: 0.3, // せり上がりのうち、透明(すり抜け・上に置ける)な割合
   sink: 6.0, // 1段目で消えたダイスが沈みきるまでの秒数
   fade: 0.6, // 2段目で消えたダイスが消えるまでの秒数
@@ -131,7 +132,7 @@ export class Board {
     this.rng = makeRng(seed);
     this.width = width;
     this.depth = depth;
-    this.regions = regions.map((r) => ({ ...r, spawnTimer: 0 }));
+    this.regions = regions.map((r) => ({ ...r, spawnTimer: 0, dropTimer: 0 }));
     this.loseRule = loseRule; // 'two' = 2段目まで埋まったら脱落、'floor' = 1段目が埋まったら終わり(練習)
     this.cells = Array.from({ length: width * depth }, () => []);
     this.regionOf = new Int8Array(width * depth).fill(-1);
@@ -160,6 +161,7 @@ export class Board {
       const start = this.randomEmptyCell(i);
       if (start) { this.players[i].x = start.x; this.players[i].z = start.z; }
       r.spawnTimer = 0.5 + this.rng() * 1.5;
+      r.dropTimer = 4 + this.rng() * 3;
     });
   }
 
@@ -220,6 +222,22 @@ export class Board {
   hasGhost(x, z) {
     for (const d of this.dice.values()) if (d.state === 'ghost' && d.x === x && d.z === z) return true;
     return false;
+  }
+
+  // 2段目を降らせる場所: 1段だけの、止まっているダイスの上
+  randomDropCell(ri) {
+    const r = this.regions[ri];
+    const spots = [];
+    for (let z = r.z0; z < r.z0 + r.d; z++)
+      for (let x = r.x0; x < r.x0 + r.w; x++) {
+        const s = this.stack(x, z);
+        if (s.length !== 1 || this.warnings.some((w) => w.x === x && w.z === z)) continue;
+        const d = this.die(s[0]);
+        if (d.state !== 'idle' || d.anim || d.jumbo || d.kind === 'ghost') continue;
+        spots.push({ x, z });
+      }
+    if (!spots.length) return null;
+    return spots[Math.floor(this.rng() * spots.length)];
   }
 
   randomEmptyCell(ri = 0) {
@@ -620,9 +638,25 @@ export class Board {
     return 3.0 - 1.8 * k;
   }
 
+  // 2段目に自動で降ってくる間隔: 7秒から始まり、3分かけて3.5秒まで短くなる
+  dropInterval() {
+    const k = Math.min(1, this.time / 180);
+    return 7.0 - 3.5 * k;
+  }
+
   updateSpawns(dt) {
     this.regions.forEach((r, i) => {
       if (!this.players[i].alive) return;
+      // 2段目への自動落下: 1段だけのダイスの上に予兆を出す
+      r.dropTimer -= dt;
+      if (r.dropTimer <= 0) {
+        r.dropTimer = this.dropInterval();
+        const c = this.randomDropCell(i);
+        if (c) {
+          this.warnings.push({ x: c.x, z: c.z, t: TIMING.dropWarn, kind: 'drop' });
+          this.events.push({ type: 'dropWarn', x: c.x, z: c.z, region: i });
+        }
+      }
       r.spawnTimer -= dt;
       if (r.spawnTimer > 0) return;
       r.spawnTimer = this.spawnInterval();
@@ -637,6 +671,13 @@ export class Board {
       w.t -= dt;
       if (w.t > 0) continue;
       this.warnings.splice(i, 1);
+      if (w.kind === 'drop') {
+        // 予兆どおりに上から降ってくる(下のダイスが動いていれば、床に落ちて1段目になる)
+        const o = randomOrientation(this.rng);
+        const d = { id: this.nextId++, x: w.x, z: w.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT, vy: 0, chain: 0, owner: null, anim: null, auto: true };
+        this.dice.set(d.id, d);
+        continue;
+      }
       if (this.stack(w.x, w.z).length === 0 && !this.hasGhost(w.x, w.z)) {
         this.addGhost(w.x, w.z);
         this.events.push({ type: 'strike', x: w.x, z: w.z, region: this.region(w.x, w.z) });
@@ -810,6 +851,7 @@ export class Board {
       }
     }
     if (d.thrownBy != null) { const by = d.thrownBy; delete d.thrownBy; this.settle(d, by); }
+    else if (d.auto) { delete d.auto; this.settle(d, null); } // 自動で降ってきたダイスも、せり上がりと同じく着地で消える判定
   }
 
   dropCarry(p) {
@@ -1065,7 +1107,7 @@ export class Board {
         action: p.action ? { ...p.action, elapsed: +p.action.elapsed.toFixed(3) } : null,
       })),
       dice,
-      warnings: this.warnings.map((w) => [w.x, w.z, +w.t.toFixed(2)]),
+      warnings: this.warnings.map((w) => [w.x, w.z, +w.t.toFixed(2), w.kind === 'drop' ? 1 : 0]),
     };
   }
 
@@ -1083,7 +1125,7 @@ export class Board {
     b.dice = new Map();
     b.events = [];
     b.pending = [];
-    b.warnings = s.warnings.map(([x, z, t]) => ({ x, z, t }));
+    b.warnings = s.warnings.map(([x, z, t, k]) => (k ? { x, z, t, kind: 'drop' } : { x, z, t }));
     const rows = [...s.dice].sort((a, c) => a[8] - c[8]);
     for (const r of rows) {
       const [id, x, z, t, n, e, st, h, lv, chain, fade, y, vy, jumbo, a, owner, kind, carrier] = r;
@@ -1132,7 +1174,7 @@ export class Field extends Board {
   get maxChain() { return this.players[0].maxChain; }
   get bestChainScore() { return this.players[0].bestChainScore; }
   get spawnTimer() { return this.regions[0].spawnTimer; }
-  set spawnTimer(v) { this.regions[0].spawnTimer = v; }
+  set spawnTimer(v) { this.regions[0].spawnTimer = v; this.regions[0].dropTimer = Math.max(this.regions[0].dropTimer, v); }
   canAct() { return super.canAct(0); }
   move(dir) { return super.move(0, dir); }
   settle(d, by) { return super.settle(d, by === true ? 0 : by === false ? null : by); }

@@ -8,7 +8,7 @@ function test(name, fn) { fn(); passed++; console.log('ok -', name); }
 const GRID = [{ x0: 0, z0: 0, w: 6, d: 4 }, { x0: 6, z0: 0, w: 6, d: 4 }];
 function vs(types = ['allround', 'allround']) {
   const b = new Board({ seed: 5, width: 12, depth: 4, regions: GRID, initialDice: 0, types });
-  for (const r of b.regions) r.spawnTimer = 9999;
+  for (const r of b.regions) { r.spawnTimer = 9999; r.dropTimer = 9999; }
   b.spawnInterval = () => 9999;
   b.players[0].x = 0; b.players[0].z = 3;
   b.players[1].x = 11; b.players[1].z = 3;

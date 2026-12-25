@@ -302,7 +302,7 @@ const ringGeo = new THREE.RingGeometry(0.28, 0.46, 32);
 const boltMat = new THREE.MeshBasicMaterial({ color: '#fff7a0', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
 const flashes = [];
 
-function makeBolt() {
+function makeBolt(color = '#fff7a0') {
   const g = new THREE.Group();
   let px = 0, pz = 0, py = 9;
   const pts = [[px, py, pz]];
@@ -318,6 +318,7 @@ function makeBolt() {
     for (const [w, op] of [[0.05, 1], [0.16, 0.35]]) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, len, w), boltMat.clone());
       m.material.opacity = op;
+      m.material.color.set(color);
       m.position.copy(a).add(b).multiplyScalar(0.5);
       m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
       g.add(m);
@@ -330,27 +331,29 @@ function disposeGroup(g) { g.traverse((o) => { if (o.geometry && o.geometry !== 
 function updateWarnings(board, now, dt) {
   const alive = new Set();
   for (const w of board.warnings) {
-    const key = `${w.x},${w.z}`;
+    const drop = w.kind === 'drop';
+    const key = `${w.x},${w.z},${drop ? 'd' : 'r'}`;
     alive.add(key);
     let v = warnViews.get(key);
     if (!v) {
       const group = new THREE.Group();
-      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: '#ffeb6b', transparent: true, side: THREE.DoubleSide, depthWrite: false }));
+      // せり上がりは黄色、2段目に降ってくるのはオレンジ
+      const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: drop ? '#ff8a3d' : '#ffeb6b', transparent: true, side: THREE.DoubleSide, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2;
       group.add(ring);
       scene.add(group);
       v = { group, ring, bolt: null, boltAge: 0 };
       warnViews.set(key, v);
     }
-    v.group.position.set(wx(w.x), 0.02, wz(w.z));
-    const k = 1 - w.t / TIMING.warn;
+    v.group.position.set(wx(w.x), (drop ? board.topHeight(w.x, w.z) : 0) + 0.02, wz(w.z));
+    const k = 1 - w.t / (drop ? TIMING.dropWarn : TIMING.warn);
     v.ring.material.opacity = 0.35 + 0.55 * Math.abs(Math.sin(now * (6 + k * 18)));
     v.ring.scale.setScalar(1.25 - 0.35 * k);
     const flicker = k > 0.75 || Math.sin(now * 23 + w.x * 3) > 0.82;
     if (flicker) {
       if (!v.bolt || now - v.boltAge > 0.07) {
         if (v.bolt) { v.group.remove(v.bolt); disposeGroup(v.bolt); }
-        v.bolt = makeBolt();
+        v.bolt = makeBolt(drop ? '#ffb36b' : '#fff7a0');
         v.bolt.scale.setScalar(k > 0.75 ? 1 : 0.6);
         v.boltAge = now;
         v.group.add(v.bolt);
