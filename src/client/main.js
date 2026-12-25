@@ -1046,7 +1046,7 @@ function step(dt, nowSec) {
   if (mode === 'practice' && board && !paused && !settingsOpen && !board.gameOver && !(practiceCfg && !$('result').classList.contains('hidden'))) {
     const dir = input.heldDir();
     if (dir && board.canAct(me)) board.move(me, screenToDir(dir));
-    cpus.forEach((c, pi) => { if (c && board.players[pi].alive) { const d = c.think(board, pi, dt); if (d) board.move(pi, d); } });
+    cpus.forEach((c, pi) => { if (c && board.players[pi].alive) { const a = c.think(board, pi, dt); if (a) board.doAct(pi, a); } });
     board.update(dt);
     handleEvents(board.events);
     board.events.length = 0;

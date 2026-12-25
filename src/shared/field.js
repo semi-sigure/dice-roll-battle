@@ -951,14 +951,49 @@ export class Board {
   }
 
   // 1手を一瞬で動かし、転がり・押しの結果(消える判定)まで進める
-  simMove(pi, dir) {
-    if (!this.move(pi, dir)) return false;
+  // act: 'N' などの移動 / 'jN' などのジャンプ / 'lift'(持ち上げ・投げ)
+  doAct(pi, act) {
+    if (act === 'lift') return this.lift(pi);
+    if (act[0] === 'j') return this.jump(pi, act[1]);
+    return this.move(pi, act);
+  }
+
+  // 先読み用: その手が明らかに無意味・無効なら false(盤面は変えない)。
+  // ジャンプは「段差を跳び乗る」「ダイスごと跳んで積む」ときだけ意味があるので、それ以外は歩きと同じとみなして省く
+  mayAct(pi, act) {
+    const p = this.players[pi];
+    if (act === 'lift') {
+      if (p.carry != null) return true;
+      const dir = DIRS[p.dir];
+      const nx = p.x + dir.dx, nz = p.z + dir.dz;
+      if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
+      const t = this.topDie(nx, nz);
+      return !!t && t.state === 'idle' && !t.jumbo && t.kind !== 'iron' && Math.abs(this.baseHeight(t) - this.topHeight(p.x, p.z)) < 0.05;
+    }
+    if (act[0] !== 'j') return true;
+    if (p.carry != null) return false;
+    const dir = DIRS[act[1]];
+    const nx = p.x + dir.dx, nz = p.z + dir.dz;
+    if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
+    const cur = this.topHeight(p.x, p.z), nb = this.topHeight(nx, nz);
+    if (nb > cur + STEP_UP && nb <= cur + 1.05) return true; // 段差を跳び乗る
+    const s = this.topDie(p.x, p.z);
+    return !!s && Math.abs(nb - cur) < 0.05 && cur >= 0.95 && this.stack(nx, nz).length === 1 && this.stack(p.x, p.z).length === 1; // ダイスごと跳んで積む
+  }
+
+  simMove(pi, act) {
+    if (!this.doAct(pi, act)) return false;
     this.players[pi].action = null;
     for (const d of this.dice.values()) {
-      if (!d.anim) continue;
-      const by = d.anim.by;
-      d.anim = null;
-      this.settle(d, by);
+      if (d.anim) {
+        const by = d.anim.by;
+        d.anim = null;
+        this.settle(d, by);
+      }
+    }
+    // 投げたダイスは、すぐ着地させる
+    for (const d of [...this.dice.values()]) {
+      if (d.state === 'falling' && d.thrownBy != null) for (let i = 0; i < 4 && d.state === 'falling'; i++) this.updateFalling(d, 0.5);
     }
     return true;
   }

@@ -2,12 +2,14 @@
 // サーバー(オンライン対戦)とブラウザ(練習モード)の両方で使う。
 
 export const CPU_LEVELS = {
-  weak: { label: 'よわい', depth: 2, interval: 0.55, random: 0.25 },
-  normal: { label: 'ふつう', depth: 3, interval: 0.3, random: 0.08 },
-  strong: { label: 'つよい', depth: 4, interval: 0.12, random: 0 },
+  weak: { label: 'よわい', depth: 1, interval: 0.55, random: 0.25 },
+  normal: { label: 'ふつう', depth: 2, interval: 0.3, random: 0.08 },
+  strong: { label: 'つよい', depth: 3, interval: 0.12, random: 0 },
 };
 
 const DIRS = ['N', 'S', 'E', 'W'];
+// 先読みで試す手: 移動4方向 + ジャンプ4方向 + 持ち上げ(持っているときは投げる。持っているときの移動は「置く」)
+const ACTS = [...DIRS, 'jN', 'jS', 'jE', 'jW', 'lift'];
 
 // 盤面の良さ(pi のプレイヤーから見て)
 export function evaluate(b, pi, baseScore) {
@@ -35,6 +37,11 @@ export function evaluate(b, pi, baseScore) {
   }
   v -= filled2 * filled2 * 0.15; // 2段目が埋まってくると危ない
   if (b.topHeight(p.x, p.z) >= 0.95) v += 1.5; // ダイスに乗っていると転がせる
+  // 自分のフィールドのダイスが少ないほど少し良い(投げて相手に押し付ける動きにつながる)
+  let own = 0;
+  for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) own += b.stack(x, z).length;
+  v -= own * 0.08;
+  if (p.carry != null) v -= 0.3; // 持ちっぱなしは少しだけ損
   return v;
 }
 
@@ -46,7 +53,7 @@ export class Cpu {
     this.cool = this.rng() * this.cfg.interval;
   }
 
-  // 毎フレーム呼ぶ。動く方向を返す(動かないときは null)
+  // 毎フレーム呼ぶ。やる手('N' / 'jN' / 'lift' など)を返す(何もしないときは null)。board.doAct で実行する
   think(board, pi, dt) {
     this.cool -= dt;
     if (this.cool > 0 || !board.canAct(pi)) return null;
@@ -61,10 +68,11 @@ export class Cpu {
     const stay = evaluate(base, pi, baseScore);
     let best = null, bestV = -Infinity;
     const search = (b, depth, first) => {
-      for (const dir of DIRS) {
+      for (const act of ACTS) {
+        if (!b.mayAct(pi, act)) continue;
         const c = b.clone();
-        if (!c.simMove(pi, dir)) continue;
-        const f = first ?? dir;
+        if (!c.simMove(pi, act)) continue;
+        const f = first ?? act;
         // 早く良くなる手を少し優先し、同点はばらけさせる
         const v = evaluate(c, pi, baseScore) - depth * 0.05 + this.rng() * 0.3;
         if (v > bestV) { bestV = v; best = f; }

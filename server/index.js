@@ -170,7 +170,7 @@ function tick() {
       const s = room.seats.get(id);
       const p = b.players[s.slot];
       if (!p || !p.alive) continue;
-      if (s.brain) { const d = s.brain.think(b, s.slot, TICK); if (d) s.queued = d; }
+      if (s.brain) { const a = s.brain.think(b, s.slot, TICK); if (a) b.doAct(s.slot, a); continue; }
       // ジャンプ・持ち上げ(押した瞬間の1回)
       if (s.act && b.canAct(s.slot)) {
         if (s.act.a === 'jump') b.jump(s.slot, s.act.d);

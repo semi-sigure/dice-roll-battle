@@ -111,7 +111,7 @@ npm test
 - `src/client/main.js` … Three.js での3D描画と画面
 - `src/client/input.js` … キーボード・コントローラー入力と割り当て
 - `src/client/net.js` … サーバーとの通信
-- `src/shared/cpu.js` … CPUの思考(盤面をコピーして数手先まで試し、良くなる手を選ぶ。よわい2手・ふつう3手・つよい4手先)
+- `src/shared/cpu.js` … CPUの思考(盤面をコピーして数手先まで試し、良くなる手を選ぶ。移動・ジャンプ・持ち上げ/置く/投げるを使う。よわい1手・ふつう2手・つよい3手先)
 - `src/shared/members.js` … メンバー(名前・色)。画像は `img/members/`(ポーカーのリポジトリから縮小して流用)
 - `tests/` … ロジックのテスト
 
