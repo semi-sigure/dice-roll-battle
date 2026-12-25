@@ -637,7 +637,7 @@ export class Board {
           break;
         case 'rising':
           d.h = Math.min(1, d.h + dt / TIMING.rise);
-          if (d.h >= 1) { d.state = 'idle'; this.settle(d, null); }
+          if (d.h >= 1) d.state = 'idle'; // せり上がりきっても、ここでは消える判定をしない(プレイヤーが動かしたときだけ)
           break;
         case 'sinking': {
           const before = d.h;
@@ -907,7 +907,7 @@ export class Board {
       }
     }
     if (d.thrownBy != null) { const by = d.thrownBy; delete d.thrownBy; this.settle(d, by); }
-    else if (d.auto) { delete d.auto; this.settle(d, null); } // 自動で降ってきたダイスも、せり上がりと同じく着地で消える判定
+    else if (d.auto) delete d.auto; // 自動で降ってきたダイスも、着地では消える判定をしない
   }
 
   dropCarry(p) {

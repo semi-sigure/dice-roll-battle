@@ -211,6 +211,21 @@ test('自動の落下は、1段だけのダイスの上にしか予兆を出さ�
   assert.equal(f.warnings.filter((q) => q.kind === 'drop').length, 0);
 });
 
+test('せり上がりで同じ目がそろっても、それだけでは消えない(プレイヤーが動かすと消える)', () => {
+  const f = emptyField();
+  put(f, 0, 0, 3); put(f, 1, 0, 3);
+  const r = f.addDie(2, 0, 'rising', 0.9);
+  Object.assign(r, { t: 3, n: 2, e: 1 });
+  run(f, 1);
+  assert.equal(r.state, 'idle');
+  assert.equal([...f.dice.values()].filter((d) => d.state === 'sinking').length, 0);
+  // プレイヤーがその場ジャンプで関わると消える
+  f.player.x = 2; f.player.z = 0;
+  f.jump(0, null);
+  run(f, 0.6);
+  assert.equal(r.state, 'sinking');
+});
+
 test('同じシードなら同じ盤面になる', () => {
   const a = new Field({ seed: 7 }), b = new Field({ seed: 7 });
   run(a, 20); run(b, 20);

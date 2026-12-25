@@ -48,23 +48,84 @@ for (let v = 1; v <= 6; v++) {
   ghostMaterials[v] = faceMaterials[v].clone();
   Object.assign(ghostMaterials[v], { transparent: true, opacity: 0.32, depthWrite: false, emissive: new THREE.Color('#7fe8ff'), emissiveIntensity: 0.25 });
 }
-// 特殊ダイス: 面の色に色をかけて見分ける
-const KIND_STYLE = {
-  ice: { color: '#bdefff', emissive: '#3fc8ff', ei: 0.18, opacity: 0.82, roughness: 0.15, metalness: 0.1 },
-  ghost: { color: '#d8c6ff', emissive: '#a070ff', ei: 0.25, opacity: 0.5, roughness: 0.5, metalness: 0 },
-  magnet: { color: '#7a7488', emissive: '#ff3050', ei: 0.12, roughness: 0.35, metalness: 0.55 },
-  iron: { color: '#9aa2ad', emissive: '#000000', ei: 0, roughness: 0.28, metalness: 0.85 },
+// 特殊ダイス: 種類ごとに専用の面(模様と、隅の漢字)を描いて一目で分かるようにする
+const KIND_LOOK = {
+  ice: { mark: '氷', pip: '#0b4f8a', one: '#e8243c', markColor: '#0b6fb8' },
+  ghost: { mark: '霊', pip: '#4b2a86', one: '#e8243c', markColor: '#6b3fc0' },
+  magnet: { mark: '磁', pip: '#ffffff', one: '#ffffff', markColor: '#ffffff' },
+  iron: { mark: '鉄', pip: '#e6e9ee', one: '#ff5a5a', markColor: '#ffffff' },
+};
+function drawKindFace(v, kind, size = 128) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  const L = KIND_LOOK[kind];
+  if (kind === 'ice') {
+    const gr = g.createLinearGradient(0, 0, size, size);
+    gr.addColorStop(0, '#e9fbff'); gr.addColorStop(1, '#8fdcff');
+    g.fillStyle = gr; g.fillRect(0, 0, size, size);
+    // 霜の模様
+    g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 2;
+    for (const [x0, y0, x1, y1] of [[0, 30, 40, 0], [0, 70, 70, 0], [60, size, size, 60], [100, size, size, 100], [10, 110, 30, 128]]) { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+    g.strokeStyle = '#ffffff'; g.lineWidth = 6; g.strokeRect(3, 3, size - 6, size - 6);
+  } else if (kind === 'ghost') {
+    g.fillStyle = '#efe4ff'; g.fillRect(0, 0, size, size);
+    // ゆらゆらした模様
+    g.fillStyle = 'rgba(150,110,230,0.35)';
+    g.beginPath(); g.moveTo(0, size);
+    for (let x = 0; x <= size; x += 16) g.quadraticCurveTo(x + 8, size - 26, x + 16, size - 12);
+    g.lineTo(size, size); g.fill();
+    g.setLineDash([8, 6]); g.strokeStyle = '#9c7ae0'; g.lineWidth = 5; g.strokeRect(4, 4, size - 8, size - 8); g.setLineDash([]);
+  } else if (kind === 'magnet') {
+    // 赤と青の2色(磁石のN極・S極)
+    g.fillStyle = '#e8343c'; g.fillRect(0, 0, size, size);
+    g.fillStyle = '#2f5be0'; g.beginPath(); g.moveTo(size, 0); g.lineTo(size, size); g.lineTo(0, size); g.fill();
+    g.strokeStyle = '#1a1a24'; g.lineWidth = 6; g.strokeRect(3, 3, size - 6, size - 6);
+  } else if (kind === 'iron') {
+    const gr = g.createLinearGradient(0, 0, 0, size);
+    gr.addColorStop(0, '#5d6470'); gr.addColorStop(1, '#383d46');
+    g.fillStyle = gr; g.fillRect(0, 0, size, size);
+    // ヘアライン
+    g.strokeStyle = 'rgba(255,255,255,0.06)'; g.lineWidth = 1;
+    for (let y = 2; y < size; y += 4) { g.beginPath(); g.moveTo(0, y); g.lineTo(size, y); g.stroke(); }
+    // 四隅のリベット
+    for (const [x, y] of [[12, 12], [size - 12, 12], [12, size - 12], [size - 12, size - 12]]) {
+      g.beginPath(); g.arc(x, y, 5, 0, Math.PI * 2); g.fillStyle = '#9aa2ad'; g.fill();
+    }
+    g.strokeStyle = '#22262d'; g.lineWidth = 5; g.strokeRect(2.5, 2.5, size - 5, size - 5);
+  }
+  for (const [px, py] of PIPS[v]) {
+    g.beginPath();
+    g.arc(px * size, py * size, v === 1 ? size * 0.15 : size * 0.08, 0, Math.PI * 2);
+    g.fillStyle = v === 1 ? L.one : L.pip;
+    g.fill();
+  }
+  // 隅に種類の漢字
+  g.font = `bold ${size * 0.3}px "Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif`;
+  g.textAlign = 'right'; g.textBaseline = 'bottom';
+  g.lineWidth = 4; g.strokeStyle = kind === 'iron' || kind === 'magnet' ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.9)';
+  g.strokeText(L.mark, size - 8, size - 4);
+  g.fillStyle = L.markColor; g.fillText(L.mark, size - 8, size - 4);
+  return c;
+}
+const KIND_MAT = {
+  ice: { roughness: 0.12, metalness: 0.05, opacity: 0.88, emissive: '#5fd0ff', ei: 0.12 },
+  ghost: { roughness: 0.5, metalness: 0, opacity: 0.55, emissive: '#b090ff', ei: 0.25 },
+  magnet: { roughness: 0.35, metalness: 0.3 },
+  iron: { roughness: 0.3, metalness: 0.8 },
 };
 const kindMaterials = {};
-for (const [k, st] of Object.entries(KIND_STYLE)) {
-  kindMaterials[k] = {};
+for (const kind of Object.keys(KIND_LOOK)) {
+  kindMaterials[kind] = {};
   for (let v = 1; v <= 6; v++) {
-    const m = faceMaterials[v].clone();
-    m.color = new THREE.Color(st.color);
-    m.emissive = new THREE.Color(st.emissive); m.emissiveIntensity = st.ei;
-    m.roughness = st.roughness; m.metalness = st.metalness;
+    const tex = new THREE.CanvasTexture(drawKindFace(v, kind));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    const st = KIND_MAT[kind];
+    const m = new THREE.MeshStandardMaterial({ map: tex, roughness: st.roughness, metalness: st.metalness });
+    if (st.emissive) { m.emissive = new THREE.Color(st.emissive); m.emissiveIntensity = st.ei; }
     if (st.opacity) { m.transparent = true; m.opacity = st.opacity; m.depthWrite = st.opacity > 0.7; }
-    kindMaterials[k][v] = m;
+    kindMaterials[kind][v] = m;
   }
 }
 const matCache = new Map();
@@ -291,7 +352,8 @@ function updateDice(board, now) {
     } else {
       m.material = materialsFor(d, d.state === 'ghost', d.kind);
       m.quaternion.identity();
-      const y = d.state === 'falling' ? d.y + 0.5 : board.baseHeight(d) + d.h - 0.5;
+      let y = d.state === 'falling' ? d.y + 0.5 : board.baseHeight(d) + d.h - 0.5;
+      if (d.kind === 'ghost' && d.state === 'idle') y += 0.04 + Math.sin(now * 3 + d.id) * 0.04; // ゆうれいはふわふわ
       m.position.set(wx(d.x), y, wz(d.z));
       if (d.state === 'fading') m.scale.setScalar(Math.max(0.01, d.fade));
     }
