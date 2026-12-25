@@ -197,7 +197,7 @@ test('2段目は、予兆のあと自動で上から降ってくる', () => {
   f.update(0.01);
   const w = f.warnings.find((q) => q.kind === 'drop');
   assert.ok(w && w.x === 2 && w.z === 2);
-  run(f, TIMING.dropWarn + 1.5);
+  run(f, TIMING.dropWarn + 3);
   assert.equal(f.stack(2, 2).length, 2);
   assert.equal(f.topHeight(2, 2), 2);
   assert.equal(f.stack(2, 2)[0], base.id);

@@ -291,4 +291,19 @@ test('同じ場所にジャンボが2つ落ちても止まらない', () => {
   assert.equal([...b.dice.values()].filter((d) => d.jumbo).length, 1);
 });
 
+test('ジャンボダイスはマップ上に1つだけ。出ているあいだのハッピーワンは持ち越し', () => {
+  const b = vs();
+  b.dropJumbo(2, 3);
+  run(b, 2);
+  assert.ok(b.hasJumbo());
+  put(b, 0, 0, 2); const s = put(b, 1, 0, 2);
+  b.settle(s, 0);
+  put(b, 4, 2, 1);
+  const one = put(b, 2, 0, 1);
+  place(b, 0, 2, 0);
+  b.settle(one, 0);
+  assert.equal(b.pending.filter((a) => a.jumbo).length, 0); // 送られない
+  assert.ok(!b.players[0].happyDone); // 次に持ち越し
+});
+
 console.log(`\n${passed} tests passed`);

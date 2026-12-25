@@ -270,6 +270,11 @@ wss.on('connection', (ws) => {
         seat.act = { a: msg.a, d: DIRS.has(msg.d) ? msg.d : null };
         break;
       }
+      case 'turn': {
+        if (!seat || !room.board || seat.slot < 0 || !DIRS.has(msg.d)) return;
+        room.board.turn(seat.slot, msg.d);
+        break;
+      }
       case 'hold': {
         if (!seat) return;
         const d = DIRS.has(msg.d) ? msg.d : null;

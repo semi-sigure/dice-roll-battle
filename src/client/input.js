@@ -7,6 +7,7 @@ export const ACTIONS = [
   ['right', '移動 右(画面の右下)'],
   ['jump', 'ジャンプ(方向を押しながらで、その方向へ)'],
   ['lift', '持ち上げ・投げる(持ったまま方向で置く)'],
+  ['turn', '向き変え(押しながら方向で、その場で向きだけ変える)'],
   ['camL', '視点 左回転'],
   ['camR', '視点 右回転'],
   ['confirm', '決定・スタート'],
@@ -21,20 +22,20 @@ const MENU_ACTIONS = ['confirm', 'back'];
 export const DEFAULT_BINDINGS = {
   key: {
     up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-    jump: ['Space', 'KeyJ'], lift: ['KeyK', 'ShiftLeft'],
+    jump: ['Space', 'KeyJ'], lift: ['KeyK', 'ShiftLeft'], turn: ['ControlLeft', 'KeyL'],
     camL: ['KeyQ', null], camR: ['KeyE', null], confirm: ['Enter', 'Space'], pause: ['KeyP', null], restart: ['KeyR', null],
     back: ['Escape', 'Backspace'],
   },
   // b = ボタン番号、a = スティックの軸(標準配置のコントローラー)
   pad: {
     up: ['b12', 'a1-'], down: ['b13', 'a1+'], left: ['b14', 'a0-'], right: ['b15', 'a0+'],
-    jump: ['b2', null], lift: ['b1', null],
+    jump: ['b2', null], lift: ['b1', null], turn: ['b7', 'b6'],
     camL: ['b4', null], camR: ['b5', null], confirm: ['b1', null], pause: ['b9', null], restart: ['b8', null],
     back: ['b0', 'b3'],
   },
 };
 
-const STORAGE_KEY = 'dice-roll-battle.bindings.v3';
+const STORAGE_KEY = 'dice-roll-battle.bindings.v4';
 export { DIR_ACTIONS };
 const AXIS_ON = 0.5;
 

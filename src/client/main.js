@@ -586,6 +586,7 @@ let myId = null;
 let paused = false;
 let settingsOpen = false;
 let lastSentDir = null;
+let lastTurnDir = null;
 let countdown = 0;
 
 function setBoard(b) {
@@ -952,7 +953,7 @@ function backFrom(id) {
 
 function updateHelp() {
   const k = (a) => input.bindings.key[a].filter(Boolean).map((c) => bindingLabel('key', c)).join('/') || '—';
-  $('help').textContent = `移動 ${k('up')} ${k('left')} ${k('down')} ${k('right')} ・ ジャンプ ${k('jump')} ・ 持ち上げ/投げ ${k('lift')} ・ 視点 ${k('camL')} ${k('camR')} ・ ポーズ ${k('pause')}`;
+  $('help').textContent = `移動 ${k('up')} ${k('left')} ${k('down')} ${k('right')} ・ ジャンプ ${k('jump')} ・ 持ち上げ/投げ ${k('lift')} ・ 向き変え ${k('turn')}+方向 ・ 視点 ${k('camL')} ${k('camR')} ・ ポーズ ${k('pause')}`;
 }
 
 // ボタン設定画面
@@ -1048,7 +1049,9 @@ function step(dt, nowSec) {
 
   if (mode === 'practice' && board && !paused && !settingsOpen && !board.gameOver && !(practiceCfg && !$('result').classList.contains('hidden'))) {
     const dir = input.heldDir();
-    if (dir && (board.canAct(me) || board.canRedirect(me))) board.move(me, screenToDir(dir));
+    // 向き変えボタンを押しているあいだは、方向でその場で向きだけ変える
+    if (dir && input.isHeld('turn')) board.turn(me, screenToDir(dir));
+    else if (dir && (board.canAct(me) || board.canRedirect(me))) board.move(me, screenToDir(dir));
     cpus.forEach((c, pi) => { if (c && board.players[pi].alive) { const a = c.think(board, pi, dt); if (a) board.doAct(pi, a); } });
     board.update(dt);
     handleEvents(board.events);
@@ -1057,8 +1060,12 @@ function step(dt, nowSec) {
   } else if (mode === 'online' && board) {
     board.visualUpdate(dt);
     const held = me >= 0 && !menuOpen && board.players[me]?.alive ? input.heldDir() : null;
-    const dir = held ? screenToDir(held) : null;
+    const turning = !!held && input.isHeld('turn');
+    const dir = held && !turning ? screenToDir(held) : null;
     if (dir !== lastSentDir) { net.send({ t: 'hold', d: dir }); lastSentDir = dir; }
+    const turnDir = turning ? screenToDir(held) : null;
+    if (turnDir && turnDir !== lastTurnDir) { net.send({ t: 'turn', d: turnDir }); board.turn(me, turnDir); }
+    lastTurnDir = turnDir;
     if (countdown > 0) {
       countdown = Math.max(0, countdown - dt);
       bigText(String(Math.ceil(countdown)));

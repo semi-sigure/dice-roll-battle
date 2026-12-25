@@ -226,6 +226,30 @@ test('その場ジャンプの途中で方向を押すと、その方向への�
   assert.equal(b.topHeight(1, 1), 1);
 });
 
+test('その場で向きだけ変えられる(移動しない)', () => {
+  const b = vs();
+  place(b, 0, 2, 2);
+  assert.ok(b.turn(0, 'N'));
+  assert.equal(b.players[0].dir, 'N');
+  assert.equal(b.players[0].x, 2); assert.equal(b.players[0].z, 2);
+  put(b, 2, 1, 4);
+  assert.ok(b.lift(0)); // 向いた方向のダイスを持ち上げられる
+});
+
+test('自動で2段目に降ってくるダイスはゆっくり落ちる', () => {
+  const b = vs();
+  put(b, 2, 2, 5);
+  b.warnings.push({ x: 2, z: 2, t: 0, kind: 'drop' });
+  b.update(1 / 60);
+  const d = [...b.dice.values()].find((o) => o.state === 'falling');
+  assert.ok(d.slow);
+  run(b, 1);
+  assert.equal(d.state, 'falling'); // 1秒ではまだ落ちきらない
+  run(b, 2);
+  assert.equal(d.state, 'idle');
+  assert.equal(b.topHeight(2, 2), 2);
+});
+
 test('持ち上げ → 置く(目はそのまま)', () => {
   const b = vs();
   const d = put(b, 1, 1, 4);

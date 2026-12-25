@@ -50,6 +50,7 @@ const STEP_UP = 0.5; // これ以下の段差なら歩いて上れる
 const ROLL_ONTO = 0.5; // 沈みかけのダイスがこの高さ以下なら上に転がして乗せられる
 const DROP_HEIGHT = 8;
 const GRAVITY = 28;
+const SLOW_FALL = 2.5; // 2段目に自動で降ってくるダイスの落ちる速さ(上限)
 
 // 対戦の配置: 6×4のフィールドを真ん中で接するように回して並べ、それぞれ2マス外にはみ出す風車の形(穴なし)
 // 時計回りに A(右上)→B(右下)→C(左下)→D(左上)
@@ -467,6 +468,14 @@ export class Board {
     return true;
   }
 
+  // その場で向きだけ変える(移動しない)
+  turn(pi, dirKey) {
+    const p = this.players[pi];
+    if (!p || !p.alive || !DIRS[dirKey]) return false;
+    p.dir = dirKey;
+    return true;
+  }
+
   // その場ジャンプの前半なら、方向を押すとそちらへのジャンプに切り替えられる
   canRedirect(pi) {
     const p = this.players[pi];
@@ -675,7 +684,7 @@ export class Board {
       if (w.kind === 'drop') {
         // 予兆どおりに上から降ってくる(下のダイスが動いていれば、床に落ちて1段目になる)
         const o = randomOrientation(this.rng);
-        const d = { id: this.nextId++, x: w.x, z: w.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT, vy: 0, chain: 0, owner: null, anim: null, auto: true };
+        const d = { id: this.nextId++, x: w.x, z: w.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT * 0.6, vy: 0, chain: 0, owner: null, anim: null, auto: true, slow: true };
         this.dice.set(d.id, d);
         continue;
       }
@@ -766,12 +775,21 @@ export class Board {
     this.events.push({ type: 'attack', from: pi, to, n, kind, special });
   }
 
+  // ジャンボダイスがマップ上にあるか(消えかけているものは数えない)。落下待ちも数える
+  hasJumbo() {
+    if (this.pending.some((a) => a.jumbo)) return true;
+    for (const d of this.dice.values()) if (d.jumbo && d.state !== 'sinking' && d.state !== 'fading') return true;
+    return false;
+  }
+
   sendJumbo(pi, v) {
-    if (this.players.length < 2 || v > 6) return;
+    if (this.players.length < 2 || v > 6) return false;
+    if (this.hasJumbo()) return false; // ジャンボダイスはマップ上に1つだけ
     const to = this.nextAlive(pi);
-    if (to < 0) return;
+    if (to < 0) return false;
     this.pending.push({ to, delay: 0.6, jumbo: v });
     this.events.push({ type: 'jumbo', from: pi, to, v });
+    return true;
   }
 
   dropDie(ri, kind = null) {
@@ -813,6 +831,7 @@ export class Board {
 
   updateFalling(d, dt) {
     d.vy += GRAVITY * dt;
+    if (d.slow) d.vy = Math.min(d.vy, SLOW_FALL);
     d.y -= d.vy * dt;
     if (d.jumbo) {
       if (d.y > 0) return;
@@ -839,7 +858,7 @@ export class Board {
     s.push(d.id);
     d.state = 'idle';
     d.h = 1;
-    delete d.y; delete d.vy;
+    delete d.y; delete d.vy; delete d.slow;
     this.events.push({ type: 'land', x: d.x, z: d.z, region: this.region(d.x, d.z), kind: d.kind });
     // 鉄ダイスに潰されると気絶(持っていたダイスは落とす)
     if (d.kind === 'iron') {
@@ -986,7 +1005,8 @@ export class Board {
     p.bestChainScore = Math.max(p.bestChainScore, p.chainScore);
     p.pool += count * this.strongMult(p, 1);
     this.events.push({ type: 'happy', count, player: pi });
-    if (!p.happyDone) { p.happyDone = true; this.sendJumbo(pi, 2); }
+    // 最初のハッピーワンでジャンボ(ほかのジャンボが出ているあいだは送れず、次のハッピーワンに持ち越し)
+    if (!p.happyDone && this.sendJumbo(pi, 2)) p.happyDone = true;
     this.flushAttack(pi);
   }
 
@@ -1097,7 +1117,7 @@ export class Board {
       dice.push([d.id, d.x, d.z, d.t, d.n, d.e, ST[d.state], +d.h.toFixed(3), this.levelOf(d), d.chain, d.fade != null ? +d.fade.toFixed(3) : 0,
         d.y != null ? +d.y.toFixed(3) : 0, d.vy != null ? +d.vy.toFixed(2) : 0, d.jumbo ? 1 : 0,
         a ? [a.type, a.dir, a.from.x, a.from.z, a.from.t, a.from.n, a.from.e, a.from.base, +a.elapsed.toFixed(3), a.dur] : 0, d.owner ?? -1,
-        KIND[d.kind] ?? 0, d.carrier ?? -1]);
+        KIND[d.kind] ?? 0, d.carrier ?? -1, d.slow ? 1 : 0]);
     }
     return {
       w: this.width, d: this.depth, time: +this.time.toFixed(2),
@@ -1129,10 +1149,11 @@ export class Board {
     b.warnings = s.warnings.map(([x, z, t, k]) => (k ? { x, z, t, kind: 'drop' } : { x, z, t }));
     const rows = [...s.dice].sort((a, c) => a[8] - c[8]);
     for (const r of rows) {
-      const [id, x, z, t, n, e, st, h, lv, chain, fade, y, vy, jumbo, a, owner, kind, carrier] = r;
+      const [id, x, z, t, n, e, st, h, lv, chain, fade, y, vy, jumbo, a, owner, kind, carrier, slow] = r;
       const d = { id, x, z, t, n, e, state: ST[st], h, chain, owner: owner >= 0 ? owner : null, anim: null };
       if (kind) d.kind = KIND[kind];
       if (carrier >= 0) d.carrier = carrier;
+      if (slow) d.slow = true;
       if (fade) d.fade = fade;
       if (ST[st] === 'falling') { d.y = y; d.vy = vy; }
       if (jumbo) d.jumbo = true;
@@ -1159,7 +1180,7 @@ export class Board {
       if (d.state === 'rising' || d.state === 'ghost') d.h = Math.min(1, d.h + dt / TIMING.rise);
       else if (d.state === 'sinking') d.h = Math.max(0, d.h - dt / (d.jumbo ? TIMING.jumboSink : TIMING.sink));
       else if (d.state === 'fading') d.fade = Math.max(0, d.fade - dt / (d.jumbo ? TIMING.jumboFade : TIMING.fade));
-      else if (d.state === 'falling') { d.vy += GRAVITY * dt; d.y = Math.max(d.jumbo ? 0 : this.topHeight(d.x, d.z), d.y - d.vy * dt); }
+      else if (d.state === 'falling') { d.vy += GRAVITY * dt; if (d.slow) d.vy = Math.min(d.vy, SLOW_FALL); d.y = Math.max(d.jumbo ? 0 : this.topHeight(d.x, d.z), d.y - d.vy * dt); }
     }
   }
 }
