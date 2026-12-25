@@ -161,7 +161,7 @@ export class Board {
       const start = this.randomEmptyCell(i);
       if (start) { this.players[i].x = start.x; this.players[i].z = start.z; }
       r.spawnTimer = 0.5 + this.rng() * 1.5;
-      r.dropTimer = 4 + this.rng() * 3;
+      r.dropTimer = 6 + this.rng() * 4;
     });
   }
 
@@ -638,10 +638,10 @@ export class Board {
     return 3.0 - 1.8 * k;
   }
 
-  // 2段目に自動で降ってくる間隔: 7秒から始まり、3分かけて3.5秒まで短くなる
+  // 2段目に自動で降ってくる間隔: 10秒から始まり、3分かけて5秒まで短くなる
   dropInterval() {
     const k = Math.min(1, this.time / 180);
-    return 7.0 - 3.5 * k;
+    return 10.0 - 5.0 * k;
   }
 
   updateSpawns(dt) {
