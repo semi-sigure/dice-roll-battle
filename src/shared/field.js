@@ -479,7 +479,8 @@ export class Board {
         p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: s.id, jump: true, inPlace: true };
         return true;
       }
-      if (standing && !sinking) return false; // 動かせないダイスの上では、自分だけでは跳べない
+      // 鉄ダイスの上では、自分だけでその場ジャンプできる(ほかの動かせないダイスの上では跳べない)
+      if (standing && !sinking && s.kind !== 'iron') return false;
       p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true, inPlace: true };
       return true;
     }
@@ -495,6 +496,15 @@ export class Board {
     // ダイスの上(沈みかけ以外): 自分だけでは跳べない。
     // 1段目のダイスの上なら、ダイスごと1つ飛ばしで2マス先へ(間にダイスがあってもなくても同じ)。ダイスは跳ぶ方向に転がる
     //   2マス先が床ならそこに着地、1段のダイスならその上に積む(2段目)。2マス先に行けなければ、隣が1段上なら積む
+    // 鉄ダイスの上: 歩いては降りられないが、ジャンプなら隣の同じ高さか低いところへ跳び降りられる
+    if (standing && !sinking && s.kind === 'iron' && s.state === 'idle') {
+      if (nbDie && (nbDie.kind === 'ghost' || nbDie.state === 'rising')) return false;
+      if (nbTop > curTop + 0.05 && !(nbDie && nbDie.state === 'sinking')) return false;
+      p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true };
+      p.x = nx; p.z = nz;
+      return true;
+    }
+
     if (standing && !sinking) {
       if (!movableDie) return false;
       const base = this.baseHeight(s);

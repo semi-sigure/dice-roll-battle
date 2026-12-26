@@ -256,9 +256,12 @@ test('鉄ダイス: 転がせない・押せない・持ち上げられない(�
   assert.equal(b.move(0, 'E'), false); // 押せないし、床からは乗れない
   assert.equal(d.x, 1);
   place(b, 0, 1, 1); // 上に乗っている状態から
-  assert.equal(b.move(0, 'E'), false); // 鉄の上からは降りられない
+  assert.equal(b.move(0, 'E'), false); // 鉄の上からは歩いて降りられない
   assert.equal(d.x, 1);
   assert.equal(b.players[0].x, 1);
+  assert.ok(b.jump(0, 'E')); // ジャンプなら跳び降りられる
+  assert.equal(b.players[0].x, 2);
+  assert.equal(d.x, 1); // 鉄は動かない
 });
 
 test('磁石ダイス: 鉄ダイスにくっついていると動かない', () => {
@@ -410,11 +413,12 @@ test('ダイスの上からは、自分だけでは跳べない(横・下・床�
   place(b, 0, 1, 1);
   assert.equal(b.jump(0, 'E'), false);
   assert.equal(top.x, 1); assert.equal(b.players[0].x, 1);
+  // 磁石が鉄にくっついて動かないときは、その上では跳べない
   const c = vs();
-  put(c, 1, 1, 5, 'iron');
+  put(c, 1, 1, 5, 'magnet'); put(c, 1, 2, 6, 'iron');
   place(c, 0, 1, 1);
-  assert.equal(c.jump(0, null), false); // 動かせないダイスの上ではその場ジャンプもできない
-  assert.equal(c.jump(0, 'E'), false); // 1段目から床へも跳べない
+  assert.equal(c.jump(0, null), false);
+  assert.equal(c.jump(0, 'E'), false);
 });
 test('飛び越えるときは、間のダイスの上を越える高さで跳ぶ', () => {
   const b = vs();
