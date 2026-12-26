@@ -485,7 +485,7 @@ export class Board {
     if (onDie) {
       const base = this.baseHeight(s);
       const clear = this.clearAt(nx, nz);
-      const landOk = nbStack.length < 2 && (!nbDie || clear || (nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim)) && nbTop <= base + 1.05 && !this.hasGhost(nx, nz)
+      const landOk = nbStack.length === 1 && !clear && nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim && Math.abs(nbTop - (base + 1)) < 0.05 && !this.hasGhost(nx, nz)
         && !(s.kind === 'ice' && nbStack.length === 1 && nbTop > base + 0.5); // 氷は2段目に上がれない
       if (landOk) {
         const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
@@ -508,7 +508,9 @@ export class Board {
       const fTop = this.topHeight(fx, fz);
       const fDie = this.topDie(fx, fz);
       if (fTop <= this.jumpReach(curTop) && !(fDie && (fDie.kind === 'ghost' || fDie.state === 'rising'))) {
-        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: dur * 1.3, ridingId: null, jump: true };
+        // 間のマスのダイスに触れないように、その上を越える高さ(clear)まで跳ぶ
+        const midTop = this.topHeight(nx, nz);
+        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: dur * (midTop > curTop ? 1.6 : 1.3), ridingId: null, jump: true, clear: midTop + 0.85 };
         p.x = fx; p.z = fz;
         return true;
       }
@@ -660,7 +662,7 @@ export class Board {
     Object.assign(t, randomOrientation(this.rng));
     t.state = 'falling';
     const dist = Math.abs(land.x - p.x) + Math.abs(land.z - p.z);
-    t.flight = { fx: p.x, fz: p.z, fy: this.topHeight(p.x, p.z) + 1.0, t: 0, dur: 0.25 + 0.07 * dist };
+    t.flight = { fx: p.x, fz: p.z, fy: this.topHeight(p.x, p.z) + 1.0, t: 0, dur: 0.5 + 0.12 * dist };
     t.x = land.x; t.z = land.z;
     t.y = this.landHeight(land.x, land.z) + 0.6; t.vy = 0;
     t.thrownBy = p.idx;

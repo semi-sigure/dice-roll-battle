@@ -178,7 +178,7 @@ test('投げたダイスも、消えかけの2段目を上書きして着地す�
   b.players[0].dir = 'E';
   assert.ok(b.lift(0));
   assert.equal(c.x, 3);
-  run(b, 1.5);
+  run(b, 3);
   assert.equal(b.stack(3, 1)[1], c.id);
 });
 
@@ -390,13 +390,21 @@ test('沈みかけのダイスの上のダイスも持ち上げられる', () =>
   assert.equal(top.state, 'carried');
 });
 
-test('ダイスごと跳んで、低いところ(床)へ移る。目は変わらない', () => {
+test('同じ面のままダイスごと横や下へは跳べない(自分だけ跳ぶ)', () => {
   const b = vs();
   put(b, 1, 1, 6); const top = put(b, 1, 1, 4);
   place(b, 0, 1, 1);
   assert.ok(b.jump(0, 'E'));
-  assert.equal(top.x, 2); assert.equal(b.levelOf(top), 0); assert.equal(top.t, 4);
-  assert.equal(b.players[0].x, 2);
+  assert.equal(top.x, 1); assert.equal(b.levelOf(top), 1); // ダイスは動かない
+  assert.equal(b.players[0].x, 3); // 自分だけ2マス先へ
+});
+
+test('飛び越えるときは、間のダイスの上を越える高さで跳ぶ', () => {
+  const b = vs();
+  put(b, 1, 1, 6); put(b, 1, 1, 6); // 間に2段
+  place(b, 0, 0, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.ok(b.players[0].action.clear >= 2.8);
 });
 
 test('1段目から2段目へ自分だけ跳び乗れる(乗っているダイスが積めないとき)', () => {
@@ -471,7 +479,7 @@ test('持ち上げ → 投げる(向いている方向のいちばん奥まで�
   run(b, 0.3);
   assert.ok(b.lift(0));
   assert.equal(d.x, 10); // 置ける中でいちばん奥
-  run(b, 1.5);
+  run(b, 3);
   assert.equal(d.state, 'idle');
   assert.equal(b.stack(10, 1)[0], d.id);
 });

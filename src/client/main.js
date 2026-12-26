@@ -382,7 +382,7 @@ function updateDice(board, now) {
         // 投げたダイスは、放物線を描いて飛んでいく
         const f = d.flight, k = Math.min(1, f.t / f.dur);
         const ty = d.y + 0.5;
-        m.position.set(wx(f.fx + (d.x - f.fx) * k), f.fy + (ty - f.fy) * k + Math.sin(k * Math.PI) * 1.6, wz(f.fz + (d.z - f.fz) * k));
+        m.position.set(wx(f.fx + (d.x - f.fx) * k), f.fy + (ty - f.fy) * k + Math.sin(k * Math.PI) * 2.4, wz(f.fz + (d.z - f.fz) * k));
         m.rotation.set(k * Math.PI * 2, 0, k * Math.PI);
       } else m.position.set(wx(d.x), y, wz(d.z));
       if (d.state === 'fading') m.scale.setScalar(d.jumbo ? Math.max(0.01, d.fade) : Math.max(0.01, Math.min(1, d.fade / 0.2)));
@@ -502,7 +502,9 @@ function updatePlayers(board) {
         const e = easeInOut(t);
         x = wx(a.fromX + (p.x - a.fromX) * e);
         z = wz(a.fromZ + (p.z - a.fromZ) * e);
-        y = a.fromY + (top - a.fromY) * e + Math.sin(t * Math.PI) * (a.jump ? 0.9 : 0.18);
+        // 飛び越えるときは、間のダイスに触れない高さ(a.clear)まで上がる
+        const amp = a.jump ? Math.max(0.9, (a.clear ?? 0) - (a.fromY + top) / 2) : 0.18;
+        y = a.fromY + (top - a.fromY) * e + Math.sin(t * Math.PI) * amp;
       }
       const dx = p.x - a.fromX, dz = p.z - a.fromZ;
       if (dx || dz) mesh.userData.facing = Math.atan2(dx, dz);
