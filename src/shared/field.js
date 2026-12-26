@@ -21,9 +21,9 @@ export const TIMING = {
   warn: 1.3, // 雷の予兆からせり上がり開始までの秒数
   dropWarn: 1.5, // 2段目に降ってくるダイスの予兆から落下開始までの秒数
   ghost: 0.3, // せり上がりのうち、透明(すり抜け・上に置ける)な割合
-  sink: 6.0, // 1段目で消えたダイスが沈みきるまでの秒数
+  sink: 7.5, // 1段目で消えたダイスが沈みきるまでの秒数
   fade: 5.0, // 2段目で消えたダイスが消えるまでの秒数(消えるまで上に乗れる)
-  jumboSink: 12.0, // ジャンボダイス(2段分)が沈みきるまでの秒数
+  jumboSink: 15.0, // ジャンボダイス(2段分)が沈みきるまでの秒数
 };
 
 // ジャンボダイスのリンク数: 半分以上残っていれば8個分、半分以上沈むと4個分
@@ -559,7 +559,7 @@ export class Board {
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
     const t = this.topDie(nx, nz);
     if (!t || t.state !== 'idle' || t.anim || !this.movable(t)) return false;
-    if (!this.liftReach(t, this.topHeight(p.x, p.z))) return false;
+    if (!this.liftReach(t, this.footLevel(p))) return false;
     this.removeFromCell(t);
     t.state = 'carried';
     t.carrier = pi;
@@ -609,6 +609,13 @@ export class Board {
     this.events.push({ type: 'overwrite', x, z });
   }
 
+  // 足もとの段の高さ。沈みかけのダイスに乗っているときは、沈む前の段(そのダイスの上面)として扱う
+  footLevel(p) {
+    const s = this.topDie(p.x, p.z);
+    if (s && s.state === 'sinking' && !s.jumbo) return this.baseHeight(s) + 1;
+    return this.topHeight(p.x, p.z);
+  }
+
   // 持ち上げられる高さか: 足もとと同じ高さのダイス。沈みかけのダイスの上に乗っているダイスは、床からでも1段目からでも持てる
   liftReach(t, footY) {
     const base = this.baseHeight(t);
@@ -632,7 +639,7 @@ export class Board {
     if ((s.length >= 2 && !ow) || (nbDie && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
     if (t.kind === 'ice' && this.landHeight(nx, nz) > 0.05) return false; // 氷は2段目に置けない
     // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
-    const diff = this.topHeight(p.x, p.z) - this.landHeight(nx, nz);
+    const diff = this.footLevel(p) - this.landHeight(nx, nz);
     if (Math.abs(diff) > 0.05 && Math.abs(diff - 1) > 0.05) return false;
     if (ow) this.overwrite(nx, nz);
     this.crush(nx, nz);
@@ -1222,7 +1229,7 @@ export class Board {
       const nx = p.x + dir.dx, nz = p.z + dir.dz;
       if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
       const t = this.topDie(nx, nz);
-      return !!t && t.state === 'idle' && !t.jumbo && t.kind !== 'iron' && this.liftReach(t, this.topHeight(p.x, p.z));
+      return !!t && t.state === 'idle' && !t.jumbo && t.kind !== 'iron' && this.liftReach(t, this.footLevel(p));
     }
     if (act[0] !== 'j') return true;
     if (p.carry != null) return false;

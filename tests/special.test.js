@@ -454,6 +454,18 @@ test('自動で2段目に降ってくるダイスはゆっくり落ちる', () =
   assert.equal(b.topHeight(2, 2), 2);
 });
 
+test('沈みかけのダイスに乗っているときも、隣の2段目のダイスを持ち上げられる', () => {
+  const b = vs();
+  put(b, 0, 1, 2); const s0 = put(b, 1, 1, 2);
+  b.settle(s0, 0);
+  run(b, 1.5); // 沈みかけ(まだ半分より上)
+  put(b, 2, 1, 6); const up = put(b, 2, 1, 4);
+  place(b, 0, 1, 1); b.players[0].dir = 'E';
+  assert.ok(b.topHeight(1, 1) < 1);
+  assert.ok(b.lift(0));
+  assert.equal(up.state, 'carried');
+});
+
 test('持ち上げ → 置く(目はそのまま)', () => {
   const b = vs();
   const d = put(b, 1, 1, 4);
