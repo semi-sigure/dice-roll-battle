@@ -256,9 +256,9 @@ test('鉄ダイス: 転がせない・押せない・持ち上げられない(�
   assert.equal(b.move(0, 'E'), false); // 押せないし、床からは乗れない
   assert.equal(d.x, 1);
   place(b, 0, 1, 1); // 上に乗っている状態から
-  b.move(0, 'E'); // 乗っていても転がらず、床に降りる
+  assert.equal(b.move(0, 'E'), false); // 鉄の上からは降りられない
   assert.equal(d.x, 1);
-  assert.equal(b.players[0].x, 2);
+  assert.equal(b.players[0].x, 1);
 });
 
 test('磁石ダイス: 鉄ダイスにくっついていると動かない', () => {
@@ -283,7 +283,7 @@ test('鉄ダイスが落ちてきて潰されると気絶し、そのあいだ�
   assert.equal(b.move(0, 'E'), false);
   assert.equal(b.topHeight(2, 2), 1); // 鉄の上に押し上げられている
   run(b, STUN_TIME);
-  assert.ok(b.move(0, 'E'));
+  assert.ok(b.canAct(0)); // 気絶が解けた(鉄の上なので降りることはできない)
 });
 
 test('方向を押しながらジャンプすると、隣を飛び越えて2マス先へ(間にダイスがあっても)', () => {
@@ -344,12 +344,12 @@ test('1段目のダイスの上から、ダイスごと1つ飛ばしで2マス�
     assert.equal(s.t, rollOrientation({ t: 3, n: 2, e: 1 }, 'E').t);
     assert.equal(b.players[0].x, 3);
   }
-  // 2マス先が1段のダイスなら、その上に積む
+  // 2マス先が1段のダイス(2段目になる)へは、1つ飛ばしでは跳べない
   const c = vs();
   const s2 = put(c, 1, 1, 3); put(c, 3, 1, 6);
   place(c, 0, 1, 1);
-  assert.ok(c.jump(0, 'E'));
-  assert.equal(s2.x, 3); assert.equal(c.levelOf(s2), 1);
+  assert.equal(c.jump(0, 'E'), false);
+  assert.equal(s2.x, 1);
 });
 
 test('2段目の予告が出ているマスには、ダイスを2段目に移せない・置けない・投げられない', () => {
@@ -535,6 +535,41 @@ test('攻撃の予告: 降ってくる予定のダイスを数えられる(ス�
   assert.equal(inc.n, 2); assert.equal(inc.kinds.iron, 1);
   const c = Board.fromSnapshot(JSON.parse(JSON.stringify(b.snapshot())));
   assert.deepEqual(c.incoming(1), inc);
+});
+
+test('床から、隣の2段目のダイスを持ち上げられる', () => {
+  const b = vs();
+  put(b, 1, 1, 6); const u = put(b, 1, 1, 4);
+  place(b, 0, 0, 1); b.players[0].dir = 'E';
+  assert.ok(b.lift(0));
+  assert.equal(u.state, 'carried');
+});
+
+test('投げたダイスの滞空時間は、近くでも遠くでも同じ', () => {
+  const times = [];
+  for (const far of [false, true]) {
+    const b = vs();
+    const d = put(b, 1, 1, 4);
+    if (!far) for (let x = 3; x < 12; x++) { put(b, x, 1, 6); put(b, x, 1, 6); } // 近くにしか落ちない
+    place(b, 0, 0, 1); b.players[0].dir = 'E';
+    b.lift(0); run(b, 0.3);
+    b.lift(0);
+    let t = 0;
+    while (d.state === 'falling' && t < 5) { b.update(1 / 60); t += 1 / 60; }
+    times.push(t);
+  }
+  assert.ok(Math.abs(times[0] - times[1]) < 0.05, times.join(','));
+});
+
+test('沈みかけの1段目から、沈みかけのジャンボへ移れる', () => {
+  const b = vs();
+  b.dropJumbo(0, 2); run(b, 2);
+  const j = [...b.dice.values()].find((d) => d.jumbo);
+  j.state = 'sinking'; j.h = 0.8;
+  const nx = j.x + 2 < 6 ? j.x + 2 : j.x - 1;
+  const s0 = put(b, nx, j.z, 5); s0.state = 'sinking'; s0.h = 0.4;
+  place(b, 0, nx, j.z);
+  assert.ok(b.move(0, nx > j.x ? 'W' : 'E'));
 });
 
 test('持ち上げ → 置く(目はそのまま)', () => {

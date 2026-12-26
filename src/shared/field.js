@@ -16,6 +16,7 @@ export const TIMING = {
   roll: 0.22,
   push: 0.26,
   jump: 0.4,
+  throwFlight: 1.5, // 投げたダイスが着地するまでの時間(距離・高さに関係なく一定)
   lift: 0.18,
   rise: 2.2, // せり上がりにかかる秒数
   warn: 1.3, // 雷の予兆からせり上がり開始までの秒数
@@ -311,7 +312,7 @@ export class Board {
     }
 
     // 沈みかけ(透明になったものも)から沈みかけへは、高さに関係なく歩いて移れる
-    if (standing && standing.state === 'sinking' && nbDie && nbDie.state === 'sinking' && !nbDie.jumbo && nbStack.length === 1) {
+    if (standing && standing.state === 'sinking' && nbDie && nbDie.state === 'sinking' && (nbDie.jumbo || nbStack.length === 1)) {
       this.startPlayerMove(p, nx, nz, TIMING.walk);
       return true;
     }
@@ -334,6 +335,7 @@ export class Board {
       return false;
     }
     if (nbDie && nbDie.kind === 'ghost' && nbDie.state !== 'sinking') return false; // ゆうれいダイスには乗れない
+    if (standing && standing.kind === 'iron' && standing.state === 'idle' && nbTop < curTop - STEP_UP) return false; // 鉄ダイスの上からは降りられない
 
     this.startPlayerMove(p, nx, nz, TIMING.walk);
     return true;
@@ -510,6 +512,7 @@ export class Board {
       if (base < 0.05) {
         const fx = p.x + dir.dx * 2, fz = p.z + dir.dz * 2;
         kind = landKind(fx, fz);
+        if (kind === 'stack') kind = null; // 1つ飛ばしで2段目へは跳べない(2マス先は床だけ)
         if (kind) { tx = fx; tz = fz; }
       }
       if (!kind && nbStack.length === 1 && Math.abs(nbTop - (base + 1)) < 0.05 && landKind(nx, nz) === 'stack') { tx = nx; tz = nz; kind = 'stack'; }
@@ -655,6 +658,8 @@ export class Board {
     if (Math.abs(base - footY) <= 0.05) return true;
     // 乗っているダイスと同じ段の、隣のダイス(上に何も乗っていないもの)
     if (Math.abs(base + 1 - footY) <= 0.05 && t.h >= 0.99) return true;
+    // 1段上(床から2段目のダイスなど)
+    if (Math.abs(base - (footY + 1)) <= 0.05) return true;
     const lower = this.stack(t.x, t.z)[0] !== t.id ? this.die(this.stack(t.x, t.z)[0]) : null;
     return !!lower && lower.state === 'sinking' && footY > base - 1.05 && footY < base + 1.05;
   }
@@ -711,9 +716,9 @@ export class Board {
     Object.assign(t, randomOrientation(this.rng));
     t.state = 'falling';
     const dist = Math.abs(land.x - p.x) + Math.abs(land.z - p.z);
-    t.flight = { fx: p.x, fz: p.z, fy: this.topHeight(p.x, p.z) + 1.0, t: 0, dur: self ? 0.9 : 0.8 + 0.12 * dist };
+    t.flight = { fx: p.x, fz: p.z, fy: this.topHeight(p.x, p.z) + 1.0, t: 0, dur: TIMING.throwFlight }; // 近くでも遠くでも同じ時間
     t.x = land.x; t.z = land.z;
-    t.y = this.landHeight(land.x, land.z) + 0.6; t.vy = 0;
+    t.y = this.landHeight(land.x, land.z); t.vy = 0; // 見た目の着地点と同じ高さ
     t.thrownBy = p.idx;
     delete t.carrier;
     p.carry = null;
@@ -1017,7 +1022,7 @@ export class Board {
       d.flight.t += dt;
       if (d.flight.t < d.flight.dur) return;
       delete d.flight;
-      d.y = this.landHeight(d.x, d.z) + 0.15; d.vy = 0;
+      d.y = this.landHeight(d.x, d.z); d.vy = 0; // 飛び終わったらその場で着地(落下で時間が変わらないように)
     }
     d.vy += GRAVITY * dt;
     if (d.slow) d.vy = Math.min(d.vy, SLOW_FALL);
