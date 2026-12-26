@@ -350,7 +350,7 @@ export class Board {
       if (lower.kind === 'ghost' && lower.state === 'idle' && base < 0.05) return { ok: true, swap: lower };
       if (this.isClear(lower)) return { ok: base < 0.05 || base >= 0.99, crush: true }; // 透明な沈みかけは潰して入る
       // 2段目のダイスは、1段目のダイスの上を転がっていける(ゆうれいの上には乗れない)
-      if (lower.state === 'idle' && lower.h >= 0.99 && base >= 0.99 && lower.kind !== 'ghost') return { ok: true };
+      if (lower.state === 'idle' && lower.h >= 0.99 && base >= 0.99 && lower.kind !== 'ghost' && !this.dropWarned(x, z)) return { ok: true };
     }
     return { ok: false };
   }
@@ -394,7 +394,7 @@ export class Board {
       if (upper) {
         if (ts.length === 0) { x = tx; z = tz; k++; break; } // 端から落ちて1段目になり、そこで止まる
         const under = this.die(ts[0]);
-        if (ts.length !== 1 || under.state !== 'idle' || under.anim || under.jumbo || under.kind === 'ghost' || under.h < 0.99) break;
+        if (ts.length !== 1 || under.state !== 'idle' || under.anim || under.jumbo || under.kind === 'ghost' || under.h < 0.99 || this.dropWarned(tx, tz)) break;
       } else if (ts.length > 0) break;
       x = tx; z = tz; k++;
     }
@@ -439,7 +439,7 @@ export class Board {
       // 2段目のダイスは、隣の1段目のダイスの上へ(隣が空なら床に落ちる)
       if (ts.length === 1 && !this.clearAt(tx, tz)) {
         const u = this.die(ts[0]);
-        if (u.jumbo || u.state !== 'idle' || u.anim || u.h < 0.99 || u.kind === 'ghost') return false;
+        if (u.jumbo || u.state !== 'idle' || u.anim || u.h < 0.99 || u.kind === 'ghost' || this.dropWarned(tx, tz)) return false;
       } else if ((ts.length !== 0 && !this.clearAt(tx, tz)) || this.hasGhost(tx, tz)) return false;
     } else if (ts.length === 1 && this.die(ts[0]).kind === 'ghost' && this.die(ts[0]).state === 'idle' && !this.die(ts[0]).anim) swap = this.die(ts[0]);
     else if (ts.length > 0 && !this.clearAt(tx, tz)) return false;
@@ -490,22 +490,43 @@ export class Board {
     const nbStack = this.stack(nx, nz);
     const nbDie = this.topDie(nx, nz);
 
-    // ダイスの上(沈みかけ以外): ダイスごと1段上へ積むときだけ
+    // ダイスの上(沈みかけ以外): 自分だけでは跳べない。
+    // 1段目のダイスの上なら、ダイスごと1つ飛ばしで2マス先へ(間にダイスがあってもなくても同じ)。ダイスは跳ぶ方向に転がる
+    //   2マス先が床ならそこに着地、1段のダイスならその上に積む(2段目)。2マス先に行けなければ、隣が1段上なら積む
     if (standing && !sinking) {
-      if (!movableDie || (nbDie && (nbDie.kind === 'ghost' || nbDie.state === 'rising'))) return false;
+      if (!movableDie) return false;
       const base = this.baseHeight(s);
-      const ok = nbStack.length === 1 && !this.clearAt(nx, nz) && nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim
-        && Math.abs(nbTop - (base + 1)) < 0.05 && !this.hasGhost(nx, nz) && s.kind !== 'ice'; // 氷は2段目に上がれない
-      if (!ok) return false;
+      // 着地できるか: 床(空・透明な沈みかけ)なら1段目、止まっている1段のダイスの上なら2段目
+      const landKind = (x, z) => {
+        if (!this.inBounds(x, z) || this.region(x, z) !== pi || this.hasGhost(x, z) || this.playerAt(x, z)) return null;
+        if (this.clearAt(x, z) || this.stack(x, z).length === 0) return 'floor';
+        const st = this.stack(x, z);
+        const u = this.die(st[0]);
+        if (st.length !== 1 || u.state !== 'idle' || u.jumbo || u.anim || u.kind === 'ghost' || u.h < 0.99) return null;
+        if (s.kind === 'ice' || this.dropWarned(x, z)) return null; // 氷は2段目に上がれない・予告のマスの2段目には置けない
+        return 'stack';
+      };
+      let tx = null, tz = null, kind = null;
+      if (base < 0.05) {
+        const fx = p.x + dir.dx * 2, fz = p.z + dir.dz * 2;
+        kind = landKind(fx, fz);
+        if (kind) { tx = fx; tz = fz; }
+      }
+      if (!kind && nbStack.length === 1 && Math.abs(nbTop - (base + 1)) < 0.05 && landKind(nx, nz) === 'stack') { tx = nx; tz = nz; kind = 'stack'; }
+      if (!kind) return false;
+      const leap = tx !== nx || tz !== nz;
+      const midTop = leap ? this.topHeight(nx, nz) : 0;
       const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
       this.removeFromCell(s);
-      s.x = nx; s.z = nz;
-      Object.assign(s, rollOrientation(s, dirKey)); // 積むときはダイスが転がって上の目が変わる
-      this.stack(nx, nz).push(s.id);
-      s.anim = { type: 'hopRoll', dir: dirKey, from, elapsed: 0, dur, by: pi };
-      p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: s.id, jump: true };
-      p.x = nx; p.z = nz;
-      this.events.push({ type: 'stack', x: nx, z: nz, player: pi });
+      this.crush(tx, tz);
+      s.x = tx; s.z = tz;
+      Object.assign(s, rollOrientation(s, dirKey)); // 同じ面のままは移れない: 跳ぶ方向に転がる
+      this.stack(tx, tz).push(s.id);
+      const d2 = dur * (leap ? 1.5 : 1);
+      s.anim = { type: 'hopRoll', dir: dirKey, from, elapsed: 0, dur: d2, by: pi, clear: leap ? midTop + 0.2 : 0 };
+      p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: d2, ridingId: s.id, jump: true };
+      p.x = tx; p.z = tz;
+      if (kind === 'stack') this.events.push({ type: 'stack', x: tx, z: tz, player: pi });
       return true;
     }
 
@@ -575,6 +596,9 @@ export class Board {
     this.events.push({ type: 'lift', player: pi });
     return true;
   }
+
+  // 2段目に自動で降ってくる予告が出ているマス。ここの2段目には、ダイスを移せない・置けない・投げられない
+  dropWarned(x, z) { return this.warnings.some((w) => w.kind === 'drop' && w.x === x && w.z === z); }
 
   // そのマスに消えかけ(沈みかけ・消えかけの2段目)のダイスがあるか。上からは降らせない
   vanishingAt(x, z) {
@@ -648,6 +672,7 @@ export class Board {
     const onSinking = !!nbDie && nbDie.state === 'sinking' && !nbDie.jumbo && s.length === 1; // 沈みかけの上にも置ける
     if ((s.length >= 2 && !ow) || (nbDie && !onSinking && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
     if (t.kind === 'ice' && this.landHeight(nx, nz) > 0.05) return false; // 氷は2段目に置けない
+    if (this.landHeight(nx, nz) > 0.95 && this.dropWarned(nx, nz)) return false; // 予告のマスの2段目には置けない
     // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
     const diff = this.footLevel(p) - this.landHeight(nx, nz);
     if (Math.abs(diff) > 0.05 && Math.abs(diff - 1) > 0.05) return false;
@@ -673,6 +698,7 @@ export class Board {
       const s = this.stack(x, z);
       let ok = (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) || this.overwritable(x, z) || this.clearAt(x, z);
       if (t.kind === 'ice' && this.landHeight(x, z) > 0.05) ok = false; // 氷は床にしか着地しない
+      if (this.landHeight(x, z) > 0.95 && this.dropWarned(x, z)) ok = false; // 予告のマスの2段目には投げられない
       if (ok && !this.playerAt(x, z)) land = { x, z };
     }
     let self = false;
@@ -685,7 +711,7 @@ export class Board {
     Object.assign(t, randomOrientation(this.rng));
     t.state = 'falling';
     const dist = Math.abs(land.x - p.x) + Math.abs(land.z - p.z);
-    t.flight = { fx: p.x, fz: p.z, fy: this.topHeight(p.x, p.z) + 1.0, t: 0, dur: self ? 0.7 : 0.5 + 0.12 * dist };
+    t.flight = { fx: p.x, fz: p.z, fy: this.topHeight(p.x, p.z) + 1.0, t: 0, dur: self ? 0.9 : 0.8 + 0.12 * dist };
     t.x = land.x; t.z = land.z;
     t.y = this.landHeight(land.x, land.z) + 0.6; t.vy = 0;
     t.thrownBy = p.idx;
@@ -1257,8 +1283,8 @@ export class Board {
     const nx = p.x + dir.dx, nz = p.z + dir.dz;
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
     const cur = this.topHeight(p.x, p.z), nb = this.topHeight(nx, nz);
-    // ダイスごと跳んで積む(隣が1段上)ときだけ試す。横や下へ移るだけの跳びは先読みでは省く
-    return onDie && this.stack(nx, nz).length === 1 && Math.abs(nb - (this.baseHeight(s0) + 1)) < 0.05;
+    // ダイスごと跳ぶ(1段目の上から2マス先へ、または隣へ積む)ときだけ試す
+    return onDie && (this.baseHeight(s0) < 0.05 || (this.stack(nx, nz).length === 1 && Math.abs(nb - (this.baseHeight(s0) + 1)) < 0.05));
   }
 
   simMove(pi, act) {

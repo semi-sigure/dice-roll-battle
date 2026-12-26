@@ -186,6 +186,7 @@ test('氷ダイスは2段目に上がれない(ダイスごと跳んでも積め
   const b = vs();
   const ice = put(b, 1, 1, 4, 'ice');
   put(b, 2, 1, 6);
+  put(b, 3, 1, 6); // 2マス先も1段のダイス(氷は積めない)
   place(b, 0, 1, 1);
   assert.equal(b.jump(0, 'E'), false); // 氷ごと積めないし、ダイスの上から自分だけでは跳べない
   assert.equal(ice.x, 1); assert.equal(b.levelOf(ice), 0);
@@ -213,7 +214,7 @@ test('投げたダイスは、飛んでいるあいだも見えている(盤面�
   assert.ok(d.flight && d.state === 'falling');
   const c = Board.fromSnapshot(JSON.parse(JSON.stringify(b.snapshot())));
   assert.ok(c.die(d.id).flight);
-  run(b, 2);
+  run(b, 4);
   assert.equal(d.state, 'idle');
 });
 
@@ -317,10 +318,11 @@ test('隣の1段上のダイスには、移動するだけで乗れる(押せな
   assert.equal(b.topHeight(2, 1), 2);
 });
 
-test('ダイスといっしょにジャンプ: 隣のダイスの上に積める', () => {
+test('ダイスといっしょにジャンプ: 2マス先に行けないときは、隣のダイスの上に積める', () => {
   const b = vs();
   const s = put(b, 1, 1, 3);
-  const t = put(b, 2, 1, 6);
+  put(b, 2, 1, 6);
+  put(b, 3, 1, 6); put(b, 3, 1, 6); // 2マス先は2段で着地できない
   place(b, 0, 1, 1);
   assert.ok(b.jump(0, 'E'));
   assert.equal(s.x, 2);
@@ -331,6 +333,40 @@ test('ダイスといっしょにジャンプ: 隣のダイスの上に積める
   assert.equal(b.topHeight(2, 1), 2);
 });
 
+test('1段目のダイスの上から、ダイスごと1つ飛ばしで2マス先へ(間にダイスがあってもなくても)。ダイスは転がる', () => {
+  for (const mid of [false, true]) {
+    const b = vs();
+    const s = put(b, 1, 1, 3);
+    if (mid) { put(b, 2, 1, 6); put(b, 2, 1, 6); }
+    place(b, 0, 1, 1);
+    assert.ok(b.jump(0, 'E'));
+    assert.equal(s.x, 3); assert.equal(b.levelOf(s), 0);
+    assert.equal(s.t, rollOrientation({ t: 3, n: 2, e: 1 }, 'E').t);
+    assert.equal(b.players[0].x, 3);
+  }
+  // 2マス先が1段のダイスなら、その上に積む
+  const c = vs();
+  const s2 = put(c, 1, 1, 3); put(c, 3, 1, 6);
+  place(c, 0, 1, 1);
+  assert.ok(c.jump(0, 'E'));
+  assert.equal(s2.x, 3); assert.equal(c.levelOf(s2), 1);
+});
+
+test('2段目の予告が出ているマスには、ダイスを2段目に移せない・置けない・投げられない', () => {
+  const b = vs();
+  const s = put(b, 1, 1, 3); put(b, 3, 1, 6);
+  b.warnings.push({ x: 3, z: 1, t: 9, kind: 'drop' });
+  put(b, 2, 1, 6); put(b, 2, 1, 6); // 隣も積めない
+  place(b, 0, 1, 1);
+  assert.equal(b.jump(0, 'E'), false);
+  // 置く
+  const c = vs();
+  put(c, 1, 1, 6); const d = put(c, 1, 0, 4); put(c, 2, 1, 6);
+  c.warnings.push({ x: 2, z: 1, t: 9, kind: 'drop' });
+  place(c, 0, 1, 1); c.players[0].dir = 'N';
+  assert.ok(c.lift(0)); run(c, 0.3);
+  assert.equal(c.move(0, 'E'), false);
+});
 test('ダイスの上でその場ジャンプ: ダイスごと跳び、着地で隣とつながっていれば消える', () => {
   const b = vs();
   put(b, 1, 1, 3); put(b, 2, 1, 3);
@@ -354,17 +390,6 @@ test('ダイスの上でその場ジャンプ: 1が沈みかけのダイスの�
   run(b, 0.6);
   assert.equal(other.state, 'sinking');
   assert.equal(one.state, 'idle'); // 足もとの1は残る
-});
-
-test('1段目から2段目へダイスごと跳んで積むときは、ダイスが転がって上の目が変わる', () => {
-  const b = vs();
-  const s = put(b, 1, 1, 3);
-  put(b, 2, 1, 6);
-  const before = { t: s.t, n: s.n, e: s.e };
-  place(b, 0, 1, 1);
-  assert.ok(b.jump(0, 'E'));
-  assert.equal(s.t, rollOrientation(before, 'E').t);
-  assert.equal(b.levelOf(s), 1);
 });
 
 test('沈みかけのダイスの上のダイスも持ち上げられる', () => {

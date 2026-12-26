@@ -356,7 +356,8 @@ function updateDice(board, now) {
       tmpQ.setFromAxisAngle(tmpV.set(dir.dz, 0, -dir.dx).normalize(), (Math.PI / 2) * e);
       m.material = materialsFor(f, false, d.kind);
       m.quaternion.copy(tmpQ);
-      m.position.set(wx(f.x + (d.x - f.x) * e), 0.5 + f.base + (board.baseHeight(d) - f.base) * e + Math.sin(t * Math.PI) * 0.7, wz(f.z + (d.z - f.z) * e));
+      const amp = Math.max(0.7, (a.clear ?? 0) - (f.base + board.baseHeight(d)) / 2); // 間のダイスに触れない高さ
+      m.position.set(wx(f.x + (d.x - f.x) * e), 0.5 + f.base + (board.baseHeight(d) - f.base) * e + Math.sin(t * Math.PI) * amp, wz(f.z + (d.z - f.z) * e));
     } else if (d.anim && d.anim.type === 'hop') {
       // ダイスといっしょにジャンプ
       const a = d.anim, f = a.from;
@@ -382,7 +383,7 @@ function updateDice(board, now) {
         // 投げたダイスは、放物線を描いて飛んでいく
         const f = d.flight, k = Math.min(1, f.t / f.dur);
         const ty = d.y + 0.5;
-        m.position.set(wx(f.fx + (d.x - f.fx) * k), f.fy + (ty - f.fy) * k + Math.sin(k * Math.PI) * 2.4, wz(f.fz + (d.z - f.fz) * k));
+        m.position.set(wx(f.fx + (d.x - f.fx) * k), f.fy + (ty - f.fy) * k + Math.sin(k * Math.PI) * 3.0, wz(f.fz + (d.z - f.fz) * k));
         m.rotation.set(k * Math.PI * 2, 0, k * Math.PI);
       } else m.position.set(wx(d.x), y, wz(d.z));
       if (d.state === 'fading') m.scale.setScalar(d.jumbo ? Math.max(0.01, d.fade) : Math.max(0.01, Math.min(1, d.fade / 0.2)));
