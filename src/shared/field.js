@@ -310,6 +310,12 @@ export class Board {
       }
     }
 
+    // 沈みかけ(透明になったものも)から沈みかけへは、高さに関係なく歩いて移れる
+    if (standing && standing.state === 'sinking' && nbDie && nbDie.state === 'sinking' && !nbDie.jumbo && nbStack.length === 1) {
+      this.startPlayerMove(p, nx, nz, TIMING.walk);
+      return true;
+    }
+
     if (nbTop > curTop + STEP_UP) {
       // 目の前のダイスを押す(床からは1段目、1段目の上からは2段目)。押せなければ、1段上までなら自動で乗る
       if (curTop < 0.05 && nbStack.length === 1 && this.tryPush(p, nx, nz, dirKey, 0)) return true;
@@ -449,9 +455,10 @@ export class Board {
   }
 
   // ジャンプ。
-  // ・ダイスの上で跳ぶと、ダイスごと跳ぶ(目は変わらない)。着地したところで消える判定をする(つながれば消え、1ならハッピーワン)
-  //   方向なし → その場でダイスごと跳ぶ / 方向あり → ダイスごと隣へ(隣が1段上なら積む、同じ高さ・低いならそこへ移る)
-  // ・ダイスごと跳べないときは、自分だけ1段上まで跳び乗れる(1段目から2段目へも)
+  // ・床から: 方向つきなら隣を飛び越えて2マス先の床へ(できなければ隣の床へ)。1段目には上がれない
+  // ・ダイスの上から: 自分だけでは跳べない。その場ならダイスごと跳び(着地で消える判定)、
+  //   方向つきなら隣が1段上のときだけダイスごと跳んで転がりながら積む。床へは跳び降りられない
+  // ・沈みかけのダイスの上から: 降りずに、1つ飛ばしで2マス先のダイスの上へ跳べる
   // ・その場で跳んでいる途中で方向を押すと、その方向へのジャンプに変わる
   jump(pi, dirKey = null) {
     if (!this.canAct(pi)) return false;
@@ -460,15 +467,18 @@ export class Board {
     const dur = TIMING.jump / this.speedOf(p);
     const curTop = this.topHeight(p.x, p.z);
     const s = this.topDie(p.x, p.z);
-    const onDie = !!s && s.state === 'idle' && !s.anim && this.movable(s) && s.kind !== 'ghost';
+    const standing = !!s && curTop > 0.05;
+    const sinking = standing && s.state === 'sinking' && !s.jumbo;
+    const movableDie = standing && s.state === 'idle' && !s.anim && this.movable(s) && s.kind !== 'ghost';
 
     if (!dirKey || !DIRS[dirKey]) {
-      if (onDie) {
+      if (movableDie) {
         s.anim = { type: 'hop', dir: null, from: { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base: this.baseHeight(s) }, elapsed: 0, dur, by: pi };
         p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: s.id, jump: true, inPlace: true };
-      } else {
-        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true, inPlace: true };
+        return true;
       }
+      if (standing && !sinking) return false; // 動かせないダイスの上では、自分だけでは跳べない
+      p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true, inPlace: true };
       return true;
     }
 
@@ -479,53 +489,50 @@ export class Board {
     const nbTop = this.topHeight(nx, nz);
     const nbStack = this.stack(nx, nz);
     const nbDie = this.topDie(nx, nz);
-    if (nbDie && (nbDie.kind === 'ghost' || nbDie.state === 'rising')) return false;
 
-    // ダイスごと跳ぶ
-    if (onDie) {
+    // ダイスの上(沈みかけ以外): ダイスごと1段上へ積むときだけ
+    if (standing && !sinking) {
+      if (!movableDie || (nbDie && (nbDie.kind === 'ghost' || nbDie.state === 'rising'))) return false;
       const base = this.baseHeight(s);
-      const clear = this.clearAt(nx, nz);
-      const landOk = nbStack.length === 1 && !clear && nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim && Math.abs(nbTop - (base + 1)) < 0.05 && !this.hasGhost(nx, nz)
-        && !(s.kind === 'ice' && nbStack.length === 1 && nbTop > base + 0.5); // 氷は2段目に上がれない
-      if (landOk) {
-        const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
-        const up = nbStack.length === 1 && !clear && nbTop > base + 0.5; // 1段上へ積むときは、ダイスが転がって上の目が変わる
-        this.removeFromCell(s);
-        this.crush(nx, nz);
-        s.x = nx; s.z = nz;
-        if (up) Object.assign(s, rollOrientation(s, dirKey));
-        this.stack(nx, nz).push(s.id);
-        s.anim = { type: up ? 'hopRoll' : 'hop', dir: dirKey, from, elapsed: 0, dur, by: pi };
-        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: s.id, jump: true };
-        p.x = nx; p.z = nz;
-        if (nbStack.length === 2) this.events.push({ type: 'stack', x: nx, z: nz, player: pi });
-        return true;
-      }
+      const ok = nbStack.length === 1 && !this.clearAt(nx, nz) && nbDie.state === 'idle' && !nbDie.jumbo && !nbDie.anim
+        && Math.abs(nbTop - (base + 1)) < 0.05 && !this.hasGhost(nx, nz) && s.kind !== 'ice'; // 氷は2段目に上がれない
+      if (!ok) return false;
+      const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
+      this.removeFromCell(s);
+      s.x = nx; s.z = nz;
+      Object.assign(s, rollOrientation(s, dirKey)); // 積むときはダイスが転がって上の目が変わる
+      this.stack(nx, nz).push(s.id);
+      s.anim = { type: 'hopRoll', dir: dirKey, from, elapsed: 0, dur, by: pi };
+      p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: s.id, jump: true };
+      p.x = nx; p.z = nz;
+      this.events.push({ type: 'stack', x: nx, z: nz, player: pi });
+      return true;
     }
-    // 自分だけ跳ぶ: 隣のマスを飛び越えて2マス先へ(間にダイスがあってもよい)
+
+    // 床・沈みかけから: 隣を飛び越えて2マス先へ(間のダイスには触れない高さで)
     const fx = p.x + dir.dx * 2, fz = p.z + dir.dz * 2;
-    if (this.inBounds(fx, fz) && this.region(fx, fz) === pi) {
-      const fTop = this.topHeight(fx, fz);
-      const fDie = this.topDie(fx, fz);
-      if (fTop <= this.jumpReach(curTop) && !(fDie && (fDie.kind === 'ghost' || fDie.state === 'rising'))) {
-        // 間のマスのダイスに触れないように、その上を越える高さ(clear)まで跳ぶ
-        const midTop = this.topHeight(nx, nz);
-        p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: dur * (midTop > curTop ? 1.6 : 1.3), ridingId: null, jump: true, clear: midTop + 0.85 };
-        p.x = fx; p.z = fz;
-        return true;
-      }
-    }
-    // 2マス先に着地できないときは、隣へ
-    if (nbTop > this.jumpReach(curTop)) return false;
-    p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true };
-    p.x = nx; p.z = nz;
-    return true;
+    const tryLand = (x, z, leap) => {
+      if (!this.inBounds(x, z) || this.region(x, z) !== pi) return false;
+      const top = this.topHeight(x, z);
+      const d = this.topDie(x, z);
+      if (d && (d.kind === 'ghost' || d.state === 'rising')) return false;
+      if (sinking) { if (top < 0.05 || top > 2.05) return false; } // 沈みかけからは降りずに、ダイスの上へ
+      else if (top > STEP_UP && !(d && d.state === 'sinking')) return false; // 床からは床(か沈みかけ)へ
+      const midTop = leap ? this.topHeight(nx, nz) : 0;
+      p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: dur * (leap ? (midTop > curTop ? 1.6 : 1.3) : 1), ridingId: null, jump: true, clear: leap ? midTop + 0.85 : 0 };
+      p.x = x; p.z = z;
+      return true;
+    };
+    if (tryLand(fx, fz, true)) return true;
+    if (sinking) return false; // 沈みかけからは1つ飛ばしだけ
+    if (nbDie && (nbDie.kind === 'ghost' || nbDie.state === 'rising')) return false;
+    return tryLand(nx, nz, false);
   }
 
-  // 自分だけで跳び上がれる高さ: 床からは上がれない(床か沈みかけの低いところまで)。1段目からは2段目まで
+  // 自分だけで跳び上がれる高さ(CPUの先読み用): 床からは上がれない
   jumpReach(curTop) { return curTop < 0.05 ? STEP_UP : curTop + 1.05; }
 
-  // その場で向きだけ変える(移動しない)
+  // その場で向きだけ変える(移動しない。ダイスの上でも使える)
   turn(pi, dirKey) {
     const p = this.players[pi];
     if (!p || !p.alive || !DIRS[dirKey]) return false;
@@ -1241,7 +1248,6 @@ export class Board {
     const nx = p.x + dir.dx, nz = p.z + dir.dz;
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
     const cur = this.topHeight(p.x, p.z), nb = this.topHeight(nx, nz);
-    if (nb > cur + STEP_UP && nb <= this.jumpReach(cur)) return true; // 段差を跳び乗る(1段目から2段目)
     // ダイスごと跳んで積む(隣が1段上)ときだけ試す。横や下へ移るだけの跳びは先読みでは省く
     return onDie && this.stack(nx, nz).length === 1 && Math.abs(nb - (this.baseHeight(s0) + 1)) < 0.05;
   }

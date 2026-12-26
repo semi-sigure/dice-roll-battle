@@ -187,7 +187,7 @@ test('氷ダイスは2段目に上がれない(ダイスごと跳んでも積め
   const ice = put(b, 1, 1, 4, 'ice');
   put(b, 2, 1, 6);
   place(b, 0, 1, 1);
-  assert.ok(b.jump(0, 'E')); // 自分だけ跳ぶ
+  assert.equal(b.jump(0, 'E'), false); // 氷ごと積めないし、ダイスの上から自分だけでは跳べない
   assert.equal(ice.x, 1); assert.equal(b.levelOf(ice), 0);
   run(b, 1);
   place(b, 0, 1, 1);
@@ -298,17 +298,6 @@ test('方向を押しながらジャンプすると、隣を飛び越えて2マ�
   assert.equal(b.players[0].x, 3);
 });
 
-test('1段目の上からなら、飛び越えて2マス先の2段目に着地できる', () => {
-  const b = vs();
-  put(b, 0, 1, 6, 'iron');
-  put(b, 2, 1, 6); put(b, 2, 1, 6);
-  place(b, 0, 0, 1);
-  assert.ok(b.jump(0, 'E'));
-  assert.equal(b.players[0].x, 2);
-  run(b, 1);
-  assert.equal(b.topHeight(2, 1), 2);
-});
-
 test('2マス先に着地できないときは、隣へ跳ぶ', () => {
   const b = vs();
   put(b, 2, 1, 6); put(b, 2, 1, 6); // 2マス先は2段で高すぎる
@@ -390,15 +379,18 @@ test('沈みかけのダイスの上のダイスも持ち上げられる', () =>
   assert.equal(top.state, 'carried');
 });
 
-test('同じ面のままダイスごと横や下へは跳べない(自分だけ跳ぶ)', () => {
+test('ダイスの上からは、自分だけでは跳べない(横・下・床へ跳び降りるのもなし)', () => {
   const b = vs();
   put(b, 1, 1, 6); const top = put(b, 1, 1, 4);
   place(b, 0, 1, 1);
-  assert.ok(b.jump(0, 'E'));
-  assert.equal(top.x, 1); assert.equal(b.levelOf(top), 1); // ダイスは動かない
-  assert.equal(b.players[0].x, 3); // 自分だけ2マス先へ
+  assert.equal(b.jump(0, 'E'), false);
+  assert.equal(top.x, 1); assert.equal(b.players[0].x, 1);
+  const c = vs();
+  put(c, 1, 1, 5, 'iron');
+  place(c, 0, 1, 1);
+  assert.equal(c.jump(0, null), false); // 動かせないダイスの上ではその場ジャンプもできない
+  assert.equal(c.jump(0, 'E'), false); // 1段目から床へも跳べない
 });
-
 test('飛び越えるときは、間のダイスの上を越える高さで跳ぶ', () => {
   const b = vs();
   put(b, 1, 1, 6); put(b, 1, 1, 6); // 間に2段
@@ -407,18 +399,36 @@ test('飛び越えるときは、間のダイスの上を越える高さで跳�
   assert.ok(b.players[0].action.clear >= 2.8);
 });
 
-test('1段目から2段目へ自分だけ跳び乗れる(乗っているダイスが積めないとき)', () => {
+test('沈みかけのダイスの上からは、降りずに1つ飛ばしで2マス先のダイスへ跳べる', () => {
   const b = vs();
-  put(b, 1, 1, 5, 'iron'); // 鉄はいっしょに跳べない
-  put(b, 2, 1, 6); put(b, 2, 1, 6);
-  put(b, 3, 1, 6); put(b, 3, 1, 6); put(b, 4, 1, 6); put(b, 4, 1, 6); put(b, 4, 1, 6);
+  put(b, 0, 1, 2); const s0 = put(b, 1, 1, 2);
+  b.settle(s0, 0);
+  run(b, 1);
+  put(b, 3, 1, 6); // 2マス先のダイス
   place(b, 0, 1, 1);
-  assert.ok(b.jump(0, 'E')); // 2マス先(3,1)も2段なので、そこへ飛び越える
+  assert.ok(b.jump(0, 'E'));
   assert.equal(b.players[0].x, 3);
   run(b, 1);
-  assert.equal(b.topHeight(3, 1), 2);
+  assert.equal(b.topHeight(3, 1), 1);
+  // 2マス先が床なら跳べない(降りない)
+  const c = vs();
+  put(c, 0, 1, 2); const s1 = put(c, 1, 1, 2);
+  c.settle(s1, 0);
+  place(c, 0, 1, 1);
+  assert.equal(c.jump(0, 'E'), false);
 });
 
+test('沈みかけ(透明なものも)から沈みかけへは、高さに関係なく歩いて移れる', () => {
+  const b = vs();
+  put(b, 0, 1, 2); const s0 = put(b, 1, 1, 2);
+  b.settle(s0, 0);
+  run(b, TIMING.sink * 0.6); // 透明になった
+  put(b, 3, 1, 4); const s2 = put(b, 2, 1, 4); put(b, 2, 0, 4); put(b, 2, 2, 4);
+  b.settle(s2, 0); // (2,1)は沈み始めたばかりで高い
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(b.players[0].x, 2);
+});
 test('その場ジャンプの途中で方向を押すと、その方向へのジャンプに変わる', () => {
   const b = vs();
   put(b, 1, 1, 6);

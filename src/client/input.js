@@ -22,7 +22,7 @@ const MENU_ACTIONS = ['confirm', 'back'];
 export const DEFAULT_BINDINGS = {
   key: {
     up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-    jump: ['Space', 'KeyJ'], lift: ['KeyK', 'ShiftLeft'], turn: ['ControlLeft', 'KeyL'],
+    jump: ['Space', 'KeyJ'], lift: ['KeyK', 'ShiftLeft'], turn: ['KeyF', 'KeyL'],
     camL: ['KeyQ', null], camR: ['KeyE', null], confirm: ['Enter', 'Space'], pause: ['KeyP', null], restart: ['KeyR', null],
     back: ['Escape', 'Backspace'],
   },
@@ -35,7 +35,7 @@ export const DEFAULT_BINDINGS = {
   },
 };
 
-const STORAGE_KEY = 'dice-roll-battle.bindings.v4';
+const STORAGE_KEY = 'dice-roll-battle.bindings.v5';
 export { DIR_ACTIONS };
 const AXIS_ON = 0.5;
 
