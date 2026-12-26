@@ -50,7 +50,7 @@ const STEP_UP = 0.5; // これ以下の段差なら歩いて上れる
 const CLEAR_AT = 0.5; // 1段目の沈みかけは、この高さまで沈むと透明になり、潰せる
 const DROP_HEIGHT = 8;
 const GRAVITY = 28;
-const SLOW_FALL = 2.5; // 2段目に自動で降ってくるダイスの落ちる速さ(上限)
+const SLOW_FALL = 4; // 2段目に自動で降ってくるダイスの落ちる速さ(上限)
 
 // 対戦の配置: 6×4のフィールドを真ん中で接するように回して並べ、それぞれ2マス外にはみ出す風車の形(穴なし)
 // 時計回りに A(右上)→B(右下)→C(左下)→D(左上)
@@ -605,6 +605,8 @@ export class Board {
   // 置く・投げるときの着地の高さ(消えかけの2段目は上書きするので数えない)
   landHeight(x, z) {
     if (this.clearAt(x, z)) return 0; // 透明な沈みかけは潰して床に着く
+    const s = this.stack(x, z);
+    if (s.length === 1 && this.die(s[0]).state === 'sinking' && !this.die(s[0]).jumbo) return 1; // 沈みかけは沈む前の段で数える
     return this.overwritable(x, z) ? this.topHeight(x, z) - 1 : this.topHeight(x, z);
   }
 
@@ -643,7 +645,8 @@ export class Board {
     const ow = this.overwritable(nx, nz); // 消えかけの2段目には、目に関係なく上書きして置ける
     const clear = this.clearAt(nx, nz); // 透明な沈みかけは潰して置ける
     const nbDie = clear ? null : ow ? this.die(s[0]) : this.topDie(nx, nz);
-    if ((s.length >= 2 && !ow) || (nbDie && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
+    const onSinking = !!nbDie && nbDie.state === 'sinking' && !nbDie.jumbo && s.length === 1; // 沈みかけの上にも置ける
+    if ((s.length >= 2 && !ow) || (nbDie && !onSinking && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
     if (t.kind === 'ice' && this.landHeight(nx, nz) > 0.05) return false; // 氷は2段目に置けない
     // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
     const diff = this.footLevel(p) - this.landHeight(nx, nz);
@@ -672,11 +675,17 @@ export class Board {
       if (t.kind === 'ice' && this.landHeight(x, z) > 0.05) ok = false; // 氷は床にしか着地しない
       if (ok && !this.playerAt(x, z)) land = { x, z };
     }
-    if (!land) return false;
+    let self = false;
+    if (!land) {
+      const s = this.stack(p.x, p.z);
+      if (s.length >= 2 || (s.length && this.die(s[0]).jumbo)) return false;
+      land = { x: p.x, z: p.z }; // 投げる先がないので、真上に投げて自分の上に落ちてくる
+      self = true;
+    }
     Object.assign(t, randomOrientation(this.rng));
     t.state = 'falling';
     const dist = Math.abs(land.x - p.x) + Math.abs(land.z - p.z);
-    t.flight = { fx: p.x, fz: p.z, fy: this.topHeight(p.x, p.z) + 1.0, t: 0, dur: 0.5 + 0.12 * dist };
+    t.flight = { fx: p.x, fz: p.z, fy: this.topHeight(p.x, p.z) + 1.0, t: 0, dur: self ? 0.7 : 0.5 + 0.12 * dist };
     t.x = land.x; t.z = land.z;
     t.y = this.landHeight(land.x, land.z) + 0.6; t.vy = 0;
     t.thrownBy = p.idx;
@@ -1275,6 +1284,19 @@ export class Board {
     return s.length ? this.die(s[s.length - 1]) : null;
   }
 
+  // そのプレイヤーに降ってくる予定の攻撃(予告): 普通のダイスの数、特殊ダイスの種類ごとの数、ジャンボの目
+  incoming(pi) {
+    if (!this.pending.length && this.players[pi]?.incoming) return this.players[pi].incoming; // 通信で受け取った盤面
+    const out = { n: 0, kinds: {}, jumbo: 0 };
+    for (const a of this.pending) {
+      if (a.to !== pi) continue;
+      if (a.jumbo) out.jumbo = a.jumbo;
+      else if (a.kind) out.kinds[a.kind] = (out.kinds[a.kind] || 0) + 1;
+      else out.n++;
+    }
+    return out;
+  }
+
   // ---------- 通信用 ----------
   snapshot() {
     const ST = { idle: 0, rising: 1, ghost: 2, sinking: 3, fading: 4, falling: 5, carried: 6 };
@@ -1293,7 +1315,7 @@ export class Board {
       regions: this.regions.map(({ x0, z0, w, d }) => [x0, z0, w, d]),
       players: this.players.map((p) => ({
         x: p.x, z: p.z, alive: p.alive, score: p.score, vanished: p.vanished, maxChain: p.maxChain, bestChainScore: p.bestChainScore,
-        type: p.type, dir: p.dir, stun: +p.stun.toFixed(2), carry: p.carry,
+        type: p.type, dir: p.dir, stun: +p.stun.toFixed(2), carry: p.carry, incoming: this.incoming(p.idx),
         action: p.action ? { ...p.action, elapsed: +p.action.elapsed.toFixed(3) } : null,
       })),
       dice,

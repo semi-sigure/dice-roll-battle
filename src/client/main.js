@@ -518,6 +518,7 @@ function updatePlayers(board) {
     stars.visible = p.stun > 0;
     if (stars.visible) stars.rotation.y += 0.12;
     mesh.userData.face.position.y = p.carry != null ? 1.65 : 1.15;
+    mesh.userData.face.visible = roster.length > 0 && countdown > 0; // 頭の上の顔は、最初の3カウントのあいだだけ
     stars.position.y = p.carry != null ? 0.62 : 0.78;
     let diff = mesh.userData.facing - mesh.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
@@ -576,6 +577,7 @@ const $ = (id) => document.getElementById(id);
 const footCtx = $('footDie').getContext('2d');
 let lastFoot = -1;
 function updateHud(board) {
+  updateCorners(board);
   if (roster.length) updateRoster(board);
   const p = board.players[me];
   for (const c of ['score', 'stats', 'foot']) document.querySelector(`.panel.${c}`).style.display = p ? '' : 'none';
@@ -600,6 +602,73 @@ function updateHud(board) {
 
 function displayName(id, cpu) { return memberById(id).name + (cpu ? '(CPU)' : ''); }
 function typeOfSlot(slot) { return board?.players[slot]?.type ?? 'allround'; }
+// ---------- 対戦中: 四隅にキャラと攻撃の予告 ----------
+const CORNERS = [['tl', -Math.PI * 3 / 4], ['tr', -Math.PI / 4], ['br', Math.PI / 4], ['bl', Math.PI * 3 / 4]];
+const cornerCanvases = new Map();
+let cornerKey = '';
+function perms(a) { if (a.length <= 1) return [a]; return a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map((r) => [x, ...r])); }
+function assignCorners(board) {
+  // 各フィールドの中心を画面に映して、いちばん近い隅に割り当てる
+  const w = window.innerWidth, h = window.innerHeight;
+  const ang = board.regions.map((r) => {
+    const v = new THREE.Vector3(wx(r.x0) + (r.w - 1) / 2, 0, wz(r.z0) + (r.d - 1) / 2).project(camera);
+    return Math.atan2(-v.y * h, v.x * w);
+  });
+  let best = null, bestCost = Infinity;
+  for (const pm of perms([0, 1, 2, 3]).map((q) => q.slice(0, ang.length))) {
+    let c = 0;
+    pm.forEach((ci, i) => { let d = Math.abs(ang[i] - CORNERS[ci][1]); if (d > Math.PI) d = 2 * Math.PI - d; c += d; });
+    if (c < bestCost) { bestCost = c; best = pm; }
+  }
+  return best;
+}
+function forecastHtml(inc) {
+  if (!inc) return '<span class="none">予告なし</span>';
+  let html = '';
+  if (inc.jumbo) html += `<i class="jumbo">${inc.jumbo}</i>`;
+  for (const [k, n] of Object.entries(inc.kinds || {})) for (let i = 0; i < n; i++) html += `<i class="${k}">${DICE_LABELS[k][0]}</i>`;
+  for (let i = 0; i < Math.min(inc.n, 12); i++) html += '<i></i>';
+  if (inc.n > 12) html += `<span class="none">+${inc.n - 12}</span>`;
+  return html || '<span class="none">予告なし</span>';
+}
+function updateCorners(board) {
+  const box = $('corners');
+  const vs = roster.length > 0;
+  $('hud').classList.toggle('vs', vs);
+  if (!vs) { if (box.innerHTML) box.innerHTML = ''; cornerKey = ''; return; }
+  const asg = assignCorners(board);
+  const rows = roster.map((r) => {
+    const p = board.players[r.slot];
+    return { r, alive: !!p?.alive, inc: board.incoming(r.slot), type: p?.type, corner: CORNERS[asg[r.slot]][0] };
+  });
+  const key = JSON.stringify(rows.map((x) => [x.r.id, x.r.wins, x.alive, x.inc, x.type, x.corner]));
+  if (key !== cornerKey) {
+    cornerKey = key;
+    box.innerHTML = rows.map(({ r, alive, inc, type, corner }) => {
+      const m = memberById(r.id);
+      return `<div class="corner ${corner} ${r.slot === me ? 'me' : ''} ${alive ? '' : 'out'}" style="--c:${m.color}">
+        <img class="face" src="${memberImg(r.id, alive ? '' : 'low')}" alt="">
+        <div class="info"><div class="nm">${esc(r.name)}<span class="stars">${'★'.repeat(r.wins || 0)}</span></div>
+        <div class="sub">${TYPES[type]?.label ?? ''}${alive ? '' : ' ・ 脱落'}</div>
+        <div class="fc">${forecastHtml(inc)}</div></div>
+        ${r.slot === me ? '<canvas class="myfoot" width="64" height="64" title="足元"></canvas>' : ''}</div>`;
+    }).join('');
+    lastFoot = -1;
+  }
+  // 自分のパネルに足元のダイス
+  const cv = box.querySelector('canvas.myfoot');
+  if (cv && board.players[me]?.alive) {
+    const fd = board.footDie(me);
+    const v = fd ? fd.t : 0;
+    if (v !== cv._v) {
+      cv._v = v;
+      const g = cv.getContext('2d');
+      g.clearRect(0, 0, 64, 64);
+      if (v) g.drawImage(faceCanvases[v], 4, 4, 56, 56);
+    }
+  }
+}
+
 function nameOf(slot) { return roster.find((r) => r.slot === slot)?.name ?? `P${slot + 1}`; }
 
 let rosterKey = '';
@@ -759,6 +828,7 @@ function startPractice(cfg = practiceCfg) {
     $('roster').classList.remove('hidden');
   }
   dressPlayers();
+  countdown = cfg ? 3 : 0;
   $('spectate').classList.add('hidden');
   paused = false;
   lastFoot = -1;
@@ -1150,7 +1220,11 @@ function step(dt, nowSec) {
   updatePadStatus();
   const menuOpen = !!activeOverlay();
 
-  if (mode === 'practice' && board && !paused && !settingsOpen && !board.gameOver && !(practiceCfg && !$('result').classList.contains('hidden'))) {
+  if (mode === 'practice' && practiceCfg && countdown > 0 && !paused && !settingsOpen) {
+    // CPU対戦の最初の3カウント
+    countdown = Math.max(0, countdown - dt);
+    if (countdown > 0) bigText(String(Math.ceil(countdown))); else bigText('GO!', 700);
+  } else if (mode === 'practice' && board && !paused && !settingsOpen && !board.gameOver && !(practiceCfg && !$('result').classList.contains('hidden'))) {
     const dir = input.heldDir();
     // 向き変えボタンを押しているあいだは、方向でその場で向きだけ変える
     if (dir && input.isHeld('turn')) board.turn(me, screenToDir(dir));

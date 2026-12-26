@@ -476,6 +476,42 @@ test('沈みかけのダイスに乗っているときも、隣の2段目のダ�
   assert.equal(up.state, 'carried');
 });
 
+test('沈みかけのダイスの上に、持っているダイスを置ける', () => {
+  const b = vs();
+  put(b, 0, 1, 2); const s0 = put(b, 1, 1, 2);
+  b.settle(s0, 0);
+  run(b, 1);
+  put(b, 2, 1, 6); const c = put(b, 2, 0, 5);
+  place(b, 0, 2, 1); b.players[0].dir = 'N';
+  assert.ok(b.lift(0)); run(b, 0.3);
+  assert.ok(b.move(0, 'W')); // (1,1) の沈みかけの上へ
+  assert.equal(b.stack(1, 1)[1], c.id);
+});
+
+test('壁の真横で投げると、自分の上に落ちてきて、そのダイスに乗る', () => {
+  const b = vs();
+  const d = put(b, 0, 2, 4);
+  place(b, 0, 0, 1); b.players[0].dir = 'S';
+  assert.ok(b.lift(0)); run(b, 0.3);
+  b.players[0].dir = 'W'; // 左は盤の外
+  assert.ok(b.lift(0));
+  assert.equal(d.x, 0); assert.equal(d.z, 1);
+  run(b, 2);
+  assert.equal(d.state, 'idle');
+  assert.equal(b.topHeight(0, 1), 1);
+  assert.equal(b.players[0].x, 0); assert.equal(b.players[0].z, 1); // 自分はダイスの上
+});
+
+test('攻撃の予告: 降ってくる予定のダイスを数えられる(スナップショットでも)', () => {
+  const b = vs(['iron', 'allround']);
+  b.players[0].pool = ATTACK.perDie * 3;
+  b.flushAttack(0);
+  const inc = b.incoming(1);
+  assert.equal(inc.n, 2); assert.equal(inc.kinds.iron, 1);
+  const c = Board.fromSnapshot(JSON.parse(JSON.stringify(b.snapshot())));
+  assert.deepEqual(c.incoming(1), inc);
+});
+
 test('持ち上げ → 置く(目はそのまま)', () => {
   const b = vs();
   const d = put(b, 1, 1, 4);

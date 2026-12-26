@@ -107,3 +107,22 @@ button.mcard:disabled { opacity: 0.45; cursor: default; }
 .roster .nm .tp { display: inline; margin-left: 6px; }
 .typebtns { flex-wrap: wrap; justify-content: center; max-width: 170px; }
 .lcard small.tp { margin-top: 2px; }
+
+/* 対戦中: 四隅にキャラと攻撃の予告 */
+#hud.vs .panel.score, #hud.vs .panel.stats, #hud.vs .panel.foot, #hud.vs .roster { display: none !important; }
+.corner { position: absolute; width: 230px; background: rgba(20, 16, 50, 0.78); border: 2px solid var(--c); border-radius: 14px; padding: 8px 10px; display: flex; gap: 8px; align-items: center; }
+.corner.tl { top: 14px; left: 14px; } .corner.tr { top: 14px; right: 14px; }
+.corner.bl { bottom: 40px; left: 14px; } .corner.br { bottom: 40px; right: 14px; }
+.corner.me { box-shadow: 0 0 18px var(--c); }
+.corner.out { opacity: 0.45; }
+.corner img.face { width: 56px; height: 56px; object-fit: contain; flex: none; }
+.corner .info { flex: 1; min-width: 0; }
+.corner .nm { font-weight: 800; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.corner .sub { font-size: 11px; color: #b9b2ff; }
+.corner .stars { color: #ffeb6b; margin-left: 4px; }
+.corner .fc { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 4px; min-height: 16px; align-items: center; }
+.corner .fc i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: #f4f1ff; border: 1px solid #00000055; font-style: normal; font-size: 8px; line-height: 12px; text-align: center; color: #222; font-weight: 800; }
+.corner .fc i.ice { background: #a8e8ff; } .corner .fc i.ghost { background: #d8c6ff; } .corner .fc i.magnet { background: linear-gradient(135deg, #e8343c 50%, #2f5be0 50%); color: #fff; } .corner .fc i.iron { background: #4a505a; color: #fff; }
+.corner .fc i.jumbo { width: 20px; height: 20px; line-height: 20px; font-size: 12px; background: #fff3b0; }
+.corner .fc .none { font-size: 10px; color: #8a84c9; }
+.corner canvas { width: 34px; height: 34px; flex: none; }
