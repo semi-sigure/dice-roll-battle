@@ -410,8 +410,8 @@ export class Board {
     const group = this.magnetGroup(d, dirKey, p.idx);
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
-    if (from.base >= 0.99) this.overwrite(nx, nz); // 2段目に転がして、消えかけの2段目を上書き
-    this.crush(nx, nz);
+    if (from.base >= 0.99) this.overwrite(nx, nz, p.idx); // 2段目に転がして、消えかけの2段目を上書き
+    this.crush(nx, nz, p.idx);
     if (swap) this.swapGhost(swap, from.x, from.z, dirKey, p.idx);
     d.x = nx; d.z = nz;
     Object.assign(d, rollOrientation(d, dirKey));
@@ -457,7 +457,7 @@ export class Board {
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     const dur = (0.12 + 0.09 * to.k) / sp;
     this.removeFromCell(d);
-    for (let i = 1; i <= to.k; i++) this.crush(from.x + dir.dx * i, from.z + dir.dz * i);
+    for (let i = 1; i <= to.k; i++) this.crush(from.x + dir.dx * i, from.z + dir.dz * i, by);
     d.x = to.x; d.z = to.z;
     this.stack(to.x, to.z).push(d.id);
     d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur, by, hit: to.fell ? null : dirKey };
@@ -529,7 +529,7 @@ export class Board {
       const from = { x: o.x, z: o.z, t: o.t, n: o.n, e: o.e, base: this.baseHeight(o) };
       this.removeFromCell(o);
       o.x += dir.dx; o.z += dir.dz;
-      this.crush(o.x, o.z);
+      this.crush(o.x, o.z, by);
       if (type === 'roll') Object.assign(o, rollOrientation(o, dirKey));
       this.stack(o.x, o.z).push(o.id);
       o.anim = { type, dir: dirKey, from, elapsed: 0, dur, by };
@@ -566,9 +566,9 @@ export class Board {
     const group = this.magnetGroup(d, dirKey, p.idx);
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
-    if (ow) this.overwrite(tx, tz);
+    if (ow) this.overwrite(tx, tz, p.idx);
     if (swap) this.swapGhost(swap, x, z, dirKey, p.idx);
-    this.crush(tx, tz);
+    this.crush(tx, tz, p.idx);
     d.x = tx; d.z = tz;
     this.stack(tx, tz).push(d.id);
     d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur: TIMING.push / this.speedOf(p), by: p.idx };
@@ -671,7 +671,7 @@ export class Board {
       const midTop = leap ? this.topHeight(nx, nz) : 0;
       const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
       this.removeFromCell(s);
-      this.crush(tx, tz);
+      this.crush(tx, tz, p.idx);
       s.x = tx; s.z = tz;
       // 同じ面のままは移れない: 跳ぶ方向に転がる。1つ飛ばしのときは2回転がって裏側の面になる
       Object.assign(s, rollOrientation(s, dirKey));
@@ -770,10 +770,12 @@ export class Board {
   clearAt(x, z) { const s = this.stack(x, z); return s.length === 1 && this.isClear(this.die(s[0])) ? this.die(s[0]) : null; }
 
   // 透明になった沈みかけを潰す(取り除く)
-  crush(x, z) {
+  // by: 踏みつぶしたプレイヤー(いれば、相手へ普通のダイスを1個送る)
+  crush(x, z, by = null) {
     const c = this.clearAt(x, z);
     if (!c) return;
     this.removeDie(c);
+    this.sendOne(by);
     this.events.push({ type: 'crush', x, z });
   }
 
@@ -795,10 +797,11 @@ export class Board {
   }
 
   // 消えかけの2段目を上書きして取り除く
-  overwrite(x, z) {
+  overwrite(x, z, by = null) {
     const u = this.overwritable(x, z);
     if (!u) return;
     this.removeDie(u);
+    this.sendOne(by);
     this.events.push({ type: 'overwrite', x, z });
   }
 
@@ -840,8 +843,8 @@ export class Board {
     // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
     const diff = this.footLevel(p) - this.landHeight(nx, nz);
     if (Math.abs(diff) > 0.05 && Math.abs(diff - 1) > 0.05) return false;
-    if (ow) this.overwrite(nx, nz);
-    this.crush(nx, nz);
+    if (ow) this.overwrite(nx, nz, p.idx);
+    this.crush(nx, nz, p.idx);
     t.state = 'idle'; t.h = 1; delete t.carrier;
     t.x = nx; t.z = nz;
     s.push(t.id);
@@ -945,7 +948,7 @@ export class Board {
         }
         case 'fading':
           d.fade -= dt / fadeTime(d);
-          if (d.fade <= 0) { if (this.levelOf(d) === 0) this.finishSink(d); else this.removeDie(d); }
+          if (d.fade <= 0) { if (this.levelOf(d) === 0) this.finishSink(d); else { this.removeDie(d); if (d.t !== 1) this.sendOne(d.owner); } }
           break;
         case 'falling':
           this.updateFalling(d, dt);
@@ -1070,6 +1073,7 @@ export class Board {
     if (!upper || upper.state !== 'idle' || upper.anim) return;
     const owner = d.owner ?? this.region(d.x, d.z);
     this.removeDie(d);
+    this.sendOne(owner); // 沈みきったのと同じ扱い
     this.events.push({ type: 'crush', x: upper.x, z: upper.z });
     this.settle(upper, owner, true);
     if (upper.state === 'sinking') this.events.push({ type: 'reserve', x: upper.x, z: upper.z, chain: upper.chain, player: owner });
@@ -1093,6 +1097,7 @@ export class Board {
     const chain = d.chain;
     const owner = d.owner ?? this.region(x, z);
     this.removeDie(d);
+    if (lowerValue !== 1) this.sendOne(owner); // ハッピーワンで消えた1は送らない
     const s = this.stack(x, z);
     if (s.length === 0) return;
     const upper = this.die(s[0]);
@@ -1138,6 +1143,17 @@ export class Board {
       q.push({ ...o, kind: i >= normal ? kind : null });
     }
     this.events.push({ type: 'attack', from: pi, to, n, kind, special });
+  }
+
+  // 沈みきった・踏みつぶしたダイス1個ごとに、狙う相手へ普通のダイスを1個送る(原作のバーサスモード「ダイス生成ルール」)
+  sendOne(pi) {
+    if (pi == null || pi < 0 || this.players.length < 2) return;
+    const to = this.nextAlive(pi);
+    if (to < 0) return;
+    const q = this.ojama[to];
+    if (!q.length) this.ojamaTimer[to] = ATTACK.firstDelay;
+    q.push({ ...randomOrientation(this.rng), kind: null });
+    this.events.push({ type: 'sendOne', from: pi, to });
   }
 
   // ジャンボダイスがマップ上にあるか(消えかけているものは数えない)。落下待ちも数える
@@ -1258,8 +1274,8 @@ export class Board {
     }
     const top = thrown ? this.landHeight(d.x, d.z) : (this.clearAt(d.x, d.z) ? 0 : this.topHeight(d.x, d.z));
     if (d.y > top) return;
-    if (thrown) this.overwrite(d.x, d.z); // 投げたダイスは消えかけの2段目を上書きする
-    this.crush(d.x, d.z); // 透明な沈みかけは潰す
+    if (thrown) this.overwrite(d.x, d.z, d.thrownBy); // 投げたダイスは消えかけの2段目を上書きする
+    this.crush(d.x, d.z, d.thrownBy); // 透明な沈みかけは潰す
     const s = this.stack(d.x, d.z);
     if (!(thrown && this.lowJumboAt(d.x, d.z)) && (s.length >= 2 || (s.length && this.die(s[0]).jumbo))) {
       // 着地先が埋まっていたら消える

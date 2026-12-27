@@ -914,4 +914,24 @@ test('ハッピーワンの1は、沈まずに2秒で消える。上に乗って
   assert.equal(b.levelOf(top), 0);
 });
 
+test('沈みきったダイス1個ごとに相手へ普通のダイスを1個送る(ハッピーワンの1は送らない)', () => {
+  const b = vs();
+  for (let i = 0; i < 4; i++) put(b, i, 0, 4);
+  b.settle(b.die(b.stack(3, 0)[0]), 0); // CS 16 は攻撃なし
+  put(b, 5, 3, 1); b.settle(put(b, 4, 0, 1), 0);
+  run(b, 7.9);
+  assert.equal(b.events.filter((e) => e.type === 'sendOne').length, 0);
+  run(b, 0.2);
+  assert.deepEqual(b.events.filter((e) => e.type === 'sendOne').map((e) => [e.from, e.to]), [[0, 1], [0, 1], [0, 1], [0, 1]]);
+});
+
+test('踏みつぶしたダイス1個ごとに、だれが消したものでも、踏みつぶした人が1個送る', () => {
+  const b = vs();
+  const k = put(b, 2, 1, 5); k.state = 'sinking'; k.h = 0.4; k.chain = 1; k.owner = 1;
+  put(b, 1, 1, 3); place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.ok(!b.dice.has(k.id));
+  assert.deepEqual(b.events.filter((e) => e.type === 'sendOne').map((e) => [e.from, e.to]), [[0, 1]]);
+});
+
 console.log(`\n${passed} tests passed`);
