@@ -497,16 +497,14 @@ test('その場で向きだけ変えられる(移動しない)', () => {
   assert.ok(b.lift(0)); // 向いた方向のダイスを持ち上げられる
 });
 
-test('自動で2段目に降ってくるダイスはゆっくり落ちる', () => {
+test('自動で2段目に降ってくるダイスは、予告のあとストンと落ちる', () => {
   const b = vs();
   put(b, 2, 2, 5);
   b.warnings.push({ x: 2, z: 2, t: 0, kind: 'drop' });
   b.update(1 / 60);
   const d = [...b.dice.values()].find((o) => o.state === 'falling');
-  assert.ok(d.slow);
-  run(b, 1);
-  assert.equal(d.state, 'falling'); // 1秒ではまだ落ちきらない
-  run(b, 2);
+  assert.ok(!d.slow);
+  run(b, 0.6);
   assert.equal(d.state, 'idle');
   assert.equal(b.topHeight(2, 2), 2);
 });
@@ -709,6 +707,35 @@ test('ダイスに乗ったまま、ジャンプ移動でも実体のある沈�
   assert.ok(c.jump(0, null)); run(c, 0.15);
   assert.ok(c.move(0, 'E'));
   assert.equal(r2.x, 2); assert.equal(c.levelOf(r2), 1);
+});
+
+test('床から投げると、その方向の2段積みの手前で止まる', () => {
+  const b = vs();
+  const d = put(b, 1, 1, 4);
+  put(b, 4, 1, 6); put(b, 4, 1, 6);
+  place(b, 0, 0, 1); b.players[0].dir = 'E';
+  assert.ok(b.lift(0)); run(b, 0.3);
+  assert.ok(b.lift(0));
+  assert.equal(d.x, 3);
+  // 目の前が2段積みなら、自分の上に落ちてくる
+  const c = vs();
+  const e = put(c, 0, 0, 4); put(c, 1, 1, 6); put(c, 1, 1, 6);
+  place(c, 0, 0, 1); c.players[0].dir = 'N';
+  assert.ok(c.lift(0)); run(c, 0.3);
+  c.players[0].dir = 'E';
+  assert.ok(c.lift(0));
+  assert.equal(e.x, 0); assert.equal(e.z, 1);
+});
+
+test('1段目の沈みかけ(透明になったものも)から、隣の1段目のダイスへ移れる', () => {
+  for (const h of [0.8, 0.3]) {
+    const b = vs();
+    const k = put(b, 1, 1, 5); k.state = 'sinking'; k.h = h; k.chain = 1; k.owner = 0;
+    put(b, 2, 1, 6);
+    place(b, 0, 1, 1);
+    assert.ok(b.move(0, 'E'), String(h));
+    assert.equal(b.players[0].x, 2);
+  }
 });
 
 test('持ち上げ → 置く(目はそのまま)', () => {

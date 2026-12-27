@@ -338,6 +338,12 @@ export class Board {
       this.startPlayerMove(p, nx, nz, TIMING.walk);
       return true;
     }
+    // 1段目の沈みかけ(透明になったものも)から、隣の1段目のダイスへは歩いて移れる
+    if (standing && standing.state === 'sinking' && !standing.jumbo && this.baseHeight(standing) < 0.05 &&
+        nbStack.length === 1 && nbDie && nbDie.state === 'idle' && !nbDie.jumbo && nbDie.kind !== 'ghost' && nbTop <= 1.05) {
+      this.startPlayerMove(p, nx, nz, TIMING.walk);
+      return true;
+    }
 
     if (nbTop > curTop + STEP_UP) {
       // 目の前のダイスを押す(床からは1段目、1段目の上からは2段目)。押せなければ、1段上までなら自動で乗る
@@ -757,10 +763,14 @@ export class Board {
     const t = this.die(p.carry);
     const dir = DIRS[p.dir];
     let land = null;
+    const foot = this.footLevel(p);
     for (let k = 1; ; k++) {
       const x = p.x + dir.dx * k, z = p.z + dir.dz * k;
       if (!this.inBounds(x, z)) break;
       const s = this.stack(x, z);
+      // 足もとより2段以上高いところ(床からなら2段積み・ジャンボ)があれば、その手前で止まる
+      const cellLv = s.length && this.die(s[0]).jumbo ? 2 : s.length;
+      if (cellLv >= foot + 2 - 0.05 && !this.overwritable(x, z) && !this.lowJumboAt(x, z)) break;
       let ok = (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) || this.overwritable(x, z) || this.clearAt(x, z) || !!this.lowJumboAt(x, z);
       if (t.kind === 'ice' && this.landHeight(x, z) > 0.05) ok = false; // 氷は床にしか着地しない
       if (this.landHeight(x, z) > 0.95 && this.dropWarned(x, z)) ok = false; // 予告のマスの2段目には投げられない
@@ -927,7 +937,7 @@ export class Board {
         if (this.vanishingAt(w.x, w.z)) continue; // 下が消えかけなら降らせない
         // 予兆どおりに上から降ってくる(下のダイスが動いていれば、床に落ちて1段目になる)
         const o = randomOrientation(this.rng);
-        const d = { id: this.nextId++, x: w.x, z: w.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT * 0.6, vy: 0, chain: 0, owner: null, anim: null, auto: true, slow: true };
+        const d = { id: this.nextId++, x: w.x, z: w.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT * 0.6, vy: 0, chain: 0, owner: null, anim: null, auto: true }; // 予告のあと、ストンと落ちる
         this.dice.set(d.id, d);
         continue;
       }
