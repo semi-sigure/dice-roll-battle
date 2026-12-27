@@ -1126,14 +1126,26 @@ function handleActions() {
   }
 }
 
+// 持ち上げる前から押しっぱなしの方向では、持ったダイスを置かない(壁に向かって押したまま持って投げられるように)
+let carryId = null, carrySince = 0;
+function carryDirStale(held, nowSec) {
+  const p = board?.players[me];
+  if (!p || p.carry == null) { carryId = null; return false; }
+  if (p.carry !== carryId) { carryId = p.carry; carrySince = nowSec; }
+  const since = input.dirSince[held];
+  return since != null && since < carrySince;
+}
+
 function doAction(a) {
   if (!board || me < 0 || !board.players[me]?.alive) return;
   const held = input.heldDir();
   const d = held ? screenToDir(held) : null;
+  // 方向とジャンプがほぼ同時(TIMING.simul 秒以内)なら「同時入力」。前から押していた方向なら「ジャンプ→横入力」として扱う
+  const seq = !!held && input.now - input.dirSince[held] > TIMING.simul;
   if (mode === 'practice' && !paused) {
-    if (a === 'jump') board.jump(me, d); else board.lift(me);
+    if (a === 'jump') board.jump(me, d, seq); else board.lift(me);
   } else if (mode === 'online') {
-    net.send({ t: 'act', a, d });
+    net.send({ t: 'act', a, d, seq });
   }
 }
 
@@ -1252,7 +1264,7 @@ function step(dt, nowSec) {
     const dir = input.heldDir();
     // 向き変えボタンを押しているあいだは、方向でその場で向きだけ変える
     if (dir && input.isHeld('turn')) board.turn(me, screenToDir(dir));
-    else if (dir && (board.canAct(me) || board.canRedirect(me))) board.move(me, screenToDir(dir));
+    else if (dir && !carryDirStale(dir, nowSec) && (board.canAct(me) || board.canRedirect(me))) board.move(me, screenToDir(dir));
     cpus.forEach((c, pi) => { if (c && board.players[pi].alive) { const a = c.think(board, pi, dt); if (a) board.doAct(pi, a); } });
     board.update(dt);
     handleEvents(board.events);
@@ -1262,7 +1274,7 @@ function step(dt, nowSec) {
     board.visualUpdate(dt);
     const held = me >= 0 && !menuOpen && board.players[me]?.alive ? input.heldDir() : null;
     const turning = !!held && input.isHeld('turn');
-    const dir = held && !turning ? screenToDir(held) : null;
+    const dir = held && !turning && !carryDirStale(held, nowSec) ? screenToDir(held) : null;
     if (dir !== lastSentDir) { net.send({ t: 'hold', d: dir }); lastSentDir = dir; }
     const turnDir = turning ? screenToDir(held) : null;
     if (turnDir && turnDir !== lastTurnDir) { net.send({ t: 'turn', d: turnDir }); board.turn(me, turnDir); }
@@ -1289,6 +1301,7 @@ window.__game = {
   get board() { return board; },
   get field() { return board; },
   get net() { return net; },
+  get me() { return me; },
   start: startPractice,
   stop() { running = false; },
   step(sec, n = 1) { for (let i = 0; i < n; i++) step(sec, performance.now() / 1000); },

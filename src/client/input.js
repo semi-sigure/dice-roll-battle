@@ -164,6 +164,7 @@ export class Input {
     }
     this.padActive = activeAll;
 
+    this.now = now;
     for (const d of DIR_ACTIONS) {
       const held = this.isHeld(d);
       if (held && this.dirSince[d] == null) this.dirSince[d] = now;

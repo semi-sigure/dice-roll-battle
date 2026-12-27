@@ -650,6 +650,36 @@ test('1段目の高さまで沈んだジャンボの上へ投げられる', () =
   assert.equal(b.stack(3, 1)[2], d.id);
 });
 
+test('2段目の消えかけは、転がして・押して入れても上書きしてすぐ消える', () => {
+  // 転がす: 2段目のダイスに乗って、隣の消えかけの2段目へ
+  const b = vs();
+  put(b, 1, 1, 6); const r = put(b, 1, 1, 3);
+  put(b, 2, 1, 6); const f = put(b, 2, 1, 5); f.state = 'fading'; f.fade = 0.9;
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(b.dice.has(f.id), false);
+  assert.equal(r.x, 2); assert.equal(b.levelOf(r), 1);
+  // 押す: 1段目の上から、隣の2段目を押して消えかけの2段目へ
+  const c = vs();
+  put(c, 0, 1, 6); put(c, 1, 1, 6); const q = put(c, 1, 1, 3);
+  put(c, 2, 1, 6); const g = put(c, 2, 1, 5); g.state = 'fading'; g.fade = 0.9;
+  place(c, 0, 0, 1);
+  assert.ok(c.move(0, 'E'));
+  assert.equal(c.dice.has(g.id), false);
+  assert.equal(q.x, 2); assert.equal(c.levelOf(q), 1);
+});
+
+test('その場ジャンプの直後(すぐ)の方向は同時入力、少し後なら乗り上げ', () => {
+  for (const [wait, expectX] of [[0.03, 3], [0.15, 2]]) {
+    const b = vs();
+    const s = put(b, 1, 1, 6); put(b, 2, 1, 6); put(b, 2, 1, 6);
+    place(b, 0, 1, 1);
+    assert.ok(b.jump(0, null)); run(b, wait);
+    assert.ok(b.move(0, 'E'));
+    assert.equal(b.players[0].x, expectX);
+  }
+});
+
 test('持ち上げ → 置く(目はそのまま)', () => {
   const b = vs();
   const d = put(b, 1, 1, 4);

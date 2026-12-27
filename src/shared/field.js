@@ -16,6 +16,7 @@ export const TIMING = {
   roll: 0.22,
   push: 0.26,
   jump: 0.4,
+  simul: 0.1, // ジャンプと方向をこの秒数以内に入れたら「同時入力」(ダイスごと1つ飛ばし)。それより後は「ジャンプ→横入力」(乗り上げ)
   throwFlight: 1.5, // 投げたダイスが着地するまでの時間(距離・高さに関係なく一定)
   lift: 0.18,
   rise: 2.2, // せり上がりにかかる秒数
@@ -324,7 +325,9 @@ export class Board {
     // ダイスに乗っていれば、そのダイスを転がす(行き先が低いとき、またはゆうれいダイスと入れ替わるとき)
     if (standing && curTop >= 0.95 && standing.state === 'idle' && !standing.anim && this.movable(standing)) {
       const r = this.canReceiveRoll(standing, nx, nz);
-      if (r.ok && (nbTop < curTop - STEP_UP || r.swap)) {
+      // 2段目のダイスに乗っていて、隣の2段目が消えかけなら、転がして上書きする(すぐ消える)
+      const ow = standing.kind !== 'ice' && this.baseHeight(standing) >= 0.99 && !!this.overwritable(nx, nz);
+      if (r.ok && (nbTop < curTop - STEP_UP || r.swap || ow)) {
         if (standing.kind === 'ice') return this.slideIce(p, standing, dirKey, true);
         return this.doRoll(p, standing, nx, nz, dirKey, r.swap);
       }
@@ -357,7 +360,7 @@ export class Board {
 
   // d をマス(x,z)に転がして入れられるか。ゆうれいダイスがあれば入れ替わる
   canReceiveRoll(d, x, z) {
-    const s = this.stack(x, z);
+    const s = this.overwritable(x, z) ? this.stack(x, z).slice(0, 1) : this.stack(x, z); // 消えかけの2段目は上書きできる
     const base = this.baseHeight(d);
     if (s.length === 0) return { ok: true };
     if (s.length === 1) {
@@ -386,6 +389,7 @@ export class Board {
     const sp = this.speedOf(p);
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
+    if (from.base >= 0.99) this.overwrite(nx, nz); // 2段目に転がして、消えかけの2段目を上書き
     this.crush(nx, nz);
     if (swap) this.swapGhost(swap, from.x, from.z, dirKey, p.idx);
     d.x = nx; d.z = nz;
@@ -449,7 +453,8 @@ export class Board {
     const tx = x + dir.dx, tz = z + dir.dz;
     // 境界の向こう(ほかの人のフィールド)へも押し出せる
     if (!this.inBounds(tx, tz) || this.playerAt(tx, tz)) return false;
-    const ts = this.stack(tx, tz);
+    const ow = upper ? this.overwritable(tx, tz) : null; // 消えかけの2段目は上書きできる
+    const ts = ow ? this.stack(tx, tz).slice(0, 1) : this.stack(tx, tz);
     let swap = null;
     if (upper) {
       // 2段目のダイスは、隣の1段目のダイスの上へ(隣が空なら床に落ちる)
@@ -461,6 +466,7 @@ export class Board {
     else if (ts.length > 0 && !this.clearAt(tx, tz)) return false;
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
+    if (ow) this.overwrite(tx, tz);
     if (swap) this.swapGhost(swap, x, z, dirKey, p.idx);
     this.crush(tx, tz);
     d.x = tx; d.z = tz;
@@ -613,8 +619,10 @@ export class Board {
     if (!this.canRedirect(pi)) return false;
     const r = p.action.ridingId != null ? this.die(p.action.ridingId) : null;
     if (r && r.anim && r.anim.dir === null) r.anim = null;
+    const elapsed = p.action.elapsed;
     p.action = null;
-    if (this.jump(pi, dirKey, true)) return true;
+    // その場ジャンプの直後(TIMING.simul 秒以内)の方向は、同時入力として扱う
+    if (this.jump(pi, dirKey, elapsed >= TIMING.simul)) return true;
     return false;
   }
 

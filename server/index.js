@@ -173,7 +173,7 @@ function tick() {
       if (s.brain) { const a = s.brain.think(b, s.slot, TICK); if (a) b.doAct(s.slot, a); continue; }
       // ジャンプ・持ち上げ(押した瞬間の1回)
       if (s.act && b.canAct(s.slot)) {
-        if (s.act.a === 'jump') b.jump(s.slot, s.act.d);
+        if (s.act.a === 'jump') b.jump(s.slot, s.act.d, s.act.seq);
         else if (s.act.a === 'lift') b.lift(s.slot);
         s.act = null;
         continue;
@@ -267,7 +267,7 @@ wss.on('connection', (ws) => {
       }
       case 'act': {
         if (!seat || (msg.a !== 'jump' && msg.a !== 'lift')) return;
-        seat.act = { a: msg.a, d: DIRS.has(msg.d) ? msg.d : null };
+        seat.act = { a: msg.a, d: DIRS.has(msg.d) ? msg.d : null, seq: !!msg.seq };
         break;
       }
       case 'turn': {
