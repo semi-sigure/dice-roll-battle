@@ -310,13 +310,16 @@ test('2マス先に着地できないときは、隣へ跳ぶ', () => {
   assert.equal(b.players[0].x, 1); // 隣の床へ
 });
 
-test('隣の1段上のダイスには、移動するだけで乗れる(押せないとき)', () => {
+test('1段目から隣の2段目へは、歩いては乗れず、ジャンプで乗る', () => {
   const b = vs();
-  put(b, 1, 1, 6); put(b, 2, 1, 6); put(b, 2, 1, 6);
+  const s = put(b, 1, 1, 6); put(b, 2, 1, 6); put(b, 2, 1, 6);
   put(b, 3, 1, 6); put(b, 3, 1, 6); // 押した先がふさがっている
   place(b, 0, 1, 1);
-  assert.ok(b.move(0, 'E')); // 1段目の上から、押せない2段へは乗る
+  assert.equal(b.move(0, 'E'), false); // 歩いては上がれない
+  assert.equal(b.players[0].x, 1);
+  assert.ok(b.jump(0, 'E')); // ジャンプなら自分だけ上がる
   assert.equal(b.players[0].x, 2);
+  assert.equal(s.x, 1); // 乗っていたダイスは動かない
   run(b, 1);
   assert.equal(b.topHeight(2, 1), 2);
 });
@@ -340,7 +343,7 @@ test('1段目のダイスの上から、ダイスごと1つ飛ばしで2マス�
   for (const mid of [false, true]) {
     const b = vs();
     const s = put(b, 1, 1, 3);
-    if (mid) { put(b, 2, 1, 6); put(b, 2, 1, 6); }
+    if (mid) put(b, 2, 1, 6); // 間に同じ高さ(1段)のダイス
     place(b, 0, 1, 1);
     assert.ok(b.jump(0, 'E'));
     assert.equal(s.x, 3); assert.equal(b.levelOf(s), 0);
@@ -361,7 +364,8 @@ test('2段目の予告が出ているマスには、ダイスを2段目に移せ
   b.warnings.push({ x: 3, z: 1, t: 9, kind: 'drop' });
   put(b, 2, 1, 6); put(b, 2, 1, 6); // 隣も積めない
   place(b, 0, 1, 1);
-  assert.equal(b.jump(0, 'E'), false);
+  b.jump(0, 'E'); // 隣の2段へは自分だけ上がるが、ダイスは予告のマスへ行かない
+  assert.equal(s.x, 1);
   // 置く
   const c = vs();
   put(c, 1, 1, 6); const d = put(c, 1, 0, 4); put(c, 2, 1, 6);

@@ -116,7 +116,7 @@ test('スコア20点ごとに、時計回りで次の人へダイスが降る', 
   assert.ok(b.pending.every((a) => a.to === 1));
   // オールラウンドは得意目が「全部」なので攻撃は1.2倍に数える
   assert.ok(Math.abs(b.players[0].pool - (41 * 1.2 - 2 * ATTACK.perDie)) < 1e-9);
-  run(b, 3);
+  run(b, 6); // おじゃまダイスはゆっくり降ってくる
   const inRegion1 = [...b.dice.values()].filter((d) => b.region(d.x, d.z) === 1 && d.state === 'idle');
   assert.equal(inRegion1.length, 2);
 });
@@ -146,7 +146,7 @@ test('降ってきたダイスが自分の上に落ちると、その上に押�
   b.pending.push({ to: 1, delay: 0 });
   // 着地先を固定するため、ほかのマスを2段で埋める
   for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) if (!(x === 7 && z === 1)) { put(b, x, z, 6); put(b, x, z, 6); }
-  run(b, 2);
+  run(b, 5);
   assert.equal(b.stack(7, 1).length, 1);
   assert.equal(b.topHeight(7, 1), 1);
 });
@@ -340,7 +340,8 @@ test('消えかけのダイスの上には、攻撃も自動の2段目も降っ�
   c.settle(e, 0);
   assert.equal(d.state, 'sinking');
   run(c, 3);
-  assert.ok(![...c.dice.values()].some((o) => o.state === 'falling'));
+  assert.ok(![...c.dice.values()].some((o) => o.state === 'falling' && o.auto)); // 攻撃のおじゃまダイスは別(ゆっくり降ってくる)
+  assert.equal(c.stack(2, 2).length <= 1, true);
 });
 
 console.log(`\n${passed} tests passed`);

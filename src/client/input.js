@@ -29,13 +29,13 @@ export const DEFAULT_BINDINGS = {
   // b = ボタン番号、a = スティックの軸(標準配置のコントローラー)
   pad: {
     up: ['b12', 'a1-'], down: ['b13', 'a1+'], left: ['b14', 'a0-'], right: ['b15', 'a0+'],
-    jump: ['b2', null], lift: ['b1', null], turn: ['b7', 'b6'],
+    jump: ['b1', null], lift: ['b2', null], turn: ['b7', 'b6'],
     camL: ['b4', null], camR: ['b5', null], confirm: ['b1', null], pause: ['b9', null], restart: ['b8', null],
     back: ['b0', 'b3'],
   },
 };
 
-const STORAGE_KEY = 'dice-roll-battle.bindings.v5';
+const STORAGE_KEY = 'dice-roll-battle.bindings.v6';
 export { DIR_ACTIONS };
 const AXIS_ON = 0.5;
 

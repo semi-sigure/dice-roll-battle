@@ -349,4 +349,11 @@ test('せり上がり中のダイスからは床に降りられないが、隣�
   assert.equal(f.player.x, 2);
 });
 
+test('ひとり練習: 画面と同じ move(0, 方向) の呼び方でも動ける', () => {
+  const f = new Field({ seed: 1, initialDice: 0 });
+  f.player.x = 2; f.player.z = 2;
+  assert.ok(f.move(0, 'E'));
+  assert.equal(f.player.x, 3);
+});
+
 console.log(`\n${passed} tests passed`);
