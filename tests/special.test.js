@@ -310,18 +310,32 @@ test('2マス先に着地できないときは、隣へ跳ぶ', () => {
   assert.equal(b.players[0].x, 1); // 隣の床へ
 });
 
-test('1段目から隣の2段目へは、歩いては乗れず、ジャンプで乗る', () => {
+test('1段目から隣の2段目へは、歩いては乗れず、ジャンプ→横入力で乗り上げる', () => {
   const b = vs();
   const s = put(b, 1, 1, 6); put(b, 2, 1, 6); put(b, 2, 1, 6);
   put(b, 3, 1, 6); put(b, 3, 1, 6); // 押した先がふさがっている
   place(b, 0, 1, 1);
   assert.equal(b.move(0, 'E'), false); // 歩いては上がれない
   assert.equal(b.players[0].x, 1);
-  assert.ok(b.jump(0, 'E')); // ジャンプなら自分だけ上がる
+  // 先にジャンプしてから横入力: 1マス横の2段へ自分だけ乗り上げる
+  assert.ok(b.jump(0, null)); run(b, 0.05);
+  assert.ok(b.move(0, 'E'));
   assert.equal(b.players[0].x, 2);
   assert.equal(s.x, 1); // 乗っていたダイスは動かない
   run(b, 1);
   assert.equal(b.topHeight(2, 1), 2);
+  // ジャンプと横入力が同時なら、ダイスごと1つ飛ばし(2マス先が空いていれば)
+  const c = vs();
+  const s2 = put(c, 1, 1, 6); put(c, 2, 1, 6); put(c, 2, 1, 6);
+  place(c, 0, 1, 1);
+  assert.ok(c.jump(0, 'E'));
+  assert.equal(s2.x, 3); assert.equal(c.players[0].x, 3);
+  // 1つ飛ばしできないときは、隣の2段へ乗り上げる
+  const e = vs();
+  const s3 = put(e, 1, 1, 6); put(e, 2, 1, 6); put(e, 2, 1, 6); put(e, 3, 1, 6); put(e, 3, 1, 6);
+  place(e, 0, 1, 1);
+  assert.ok(e.jump(0, 'E'));
+  assert.equal(e.players[0].x, 2); assert.equal(s3.x, 1);
 });
 
 test('ダイスといっしょにジャンプ: 2マス先に行けないときは、隣のダイスの上に積める', () => {

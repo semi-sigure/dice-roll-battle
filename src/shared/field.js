@@ -473,7 +473,8 @@ export class Board {
   //   方向つきなら隣が1段上のときだけダイスごと跳んで転がりながら積む。床へは跳び降りられない
   // ・沈みかけのダイスの上から: 降りずに、1つ飛ばしで2マス先のダイスの上へ跳べる
   // ・その場で跳んでいる途中で方向を押すと、その方向へのジャンプに変わる
-  jump(pi, dirKey = null) {
+  // redirected: その場ジャンプのあとに方向を入れたとき(先にジャンプ→横入力)。このときは隣の1段上へ乗り上げるのを優先する
+  jump(pi, dirKey = null, redirected = false) {
     if (!this.canAct(pi)) return false;
     const p = this.players[pi];
     if (p.carry != null) return false;
@@ -508,25 +509,27 @@ export class Board {
     // 1段目のダイスの上なら、ダイスごと1つ飛ばしで2マス先へ(間にダイスがあってもなくても同じ)。ダイスは跳ぶ方向に転がる
     //   2マス先が床ならそこに着地、1段のダイスならその上に積む(2段目)。2マス先に行けなければ、隣が1段上なら積む
     // ダイスの上から、隣の1段上(1段目から2段目など)へはジャンプで上がる(自分だけ)
-    if (standing && !sinking && s.state === 'idle' && nbTop > curTop + STEP_UP && nbTop <= curTop + 1.05 &&
-        nbDie && nbDie.kind !== 'ghost' && nbDie.state !== 'rising') {
-      if (s.anim) return false;
+    const climb = () => {
+      if (!(standing && !sinking && s.state === 'idle' && !s.anim && nbTop > curTop + STEP_UP && nbTop <= curTop + 1.05 &&
+        nbDie && nbDie.kind !== 'ghost' && nbDie.state !== 'rising')) return false;
       p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true };
       p.x = nx; p.z = nz;
       return true;
-    }
+    };
+    // 先にジャンプしてから横入力: 1マス横の1段上へ乗り上げる
+    if (redirected && climb()) return true;
 
     // 鉄ダイスの上: 歩いては降りられないが、ジャンプなら隣の同じ高さか低いところへ跳び降りられる
     if (standing && !sinking && s.kind === 'iron' && s.state === 'idle') {
       if (nbDie && (nbDie.kind === 'ghost' || nbDie.state === 'rising')) return false;
-      if (nbTop > curTop + 0.05 && !(nbDie && nbDie.state === 'sinking')) return false;
+      if (nbTop > curTop + 0.05 && !(nbDie && nbDie.state === 'sinking')) return climb();
       p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur, ridingId: null, jump: true };
       p.x = nx; p.z = nz;
       return true;
     }
 
     if (standing && !sinking) {
-      if (!movableDie) return false;
+      if (!movableDie) return climb();
       const base = this.baseHeight(s);
       // 着地できるか: 床(空・透明な沈みかけ)なら1段目、止まっている1段のダイスの上なら2段目
       const landKind = (x, z) => {
@@ -546,7 +549,7 @@ export class Board {
         if (kind) { tx = fx; tz = fz; }
       }
       if (!kind && nbStack.length === 1 && Math.abs(nbTop - (base + 1)) < 0.05 && landKind(nx, nz) === 'stack') { tx = nx; tz = nz; kind = 'stack'; }
-      if (!kind) return false;
+      if (!kind) return climb(); // 1つ飛ばしできないときは、隣の1段上へ乗り上げる
       const leap = tx !== nx || tz !== nz;
       const midTop = leap ? this.topHeight(nx, nz) : 0;
       const from = { x: s.x, z: s.z, t: s.t, n: s.n, e: s.e, base };
@@ -608,7 +611,7 @@ export class Board {
     const r = p.action.ridingId != null ? this.die(p.action.ridingId) : null;
     if (r && r.anim && r.anim.dir === null) r.anim = null;
     p.action = null;
-    if (this.jump(pi, dirKey)) return true;
+    if (this.jump(pi, dirKey, true)) return true;
     return false;
   }
 

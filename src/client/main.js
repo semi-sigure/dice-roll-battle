@@ -10,7 +10,8 @@ const PLAYER_COLORS = ['#ff8a3d', '#4fb3ff', '#6fdc7a', '#ff6fb5'];
 const REGION_TINTS = [['#6a4fa8', '#5a4196'], ['#43589e', '#384b8c'], ['#3f6c79', '#355d69'], ['#7a4a8a', '#6a3d79']];
 
 // ---------- ダイスの面 ----------
-const FACE_COLORS = { 1: '#ffffff', 2: '#ffc4dd', 3: '#fff1a6', 4: '#bff2c6', 5: '#bfe1ff', 6: '#dcc8ff' };
+// 面の色: 1白、2黄、3青、4水色、5緑、6ピンク
+const FACE_COLORS = { 1: '#ffffff', 2: '#ffe45c', 3: '#7aa2ff', 4: '#a8ecff', 5: '#9fe58f', 6: '#ffaed3' };
 const PIPS = {
   1: [[0.5, 0.5]],
   2: [[0.27, 0.27], [0.73, 0.73]],
