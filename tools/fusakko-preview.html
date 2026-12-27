@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>フサっ子 素材の確認</title>
+<style>body{margin:0;background:#14122b;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+// img/chars の画像を3Dモデルに貼って確かめるページ(キャラ本体は src/client/fusakko.js)
+// リポジトリの直下で npx serve を動かし、/tools/fusakko-preview.html を見る。?view=game で実際の大きさ
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { makeFusakko as make, charsReady, FACES } from '../src/client/fusakko.js';
+const makeFusakko = (type, face, color) => { const g = make(type, color ?? '#ffffff'); g.userData.char.setFace(face); return g; };
+const view = new URLSearchParams(location.search).get('view') || 'close';
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#14122b');
+scene.add(new THREE.HemisphereLight('#d9d4ff', '#3a2f63', 1.1)); // 照明はゲーム本体と同じ
+const sun = new THREE.DirectionalLight('#ffffff', 2); sun.position.set(-6, 14, 7); sun.castShadow = true; scene.add(sun);
+const cam = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.1, 120);
+const TYPES = ['allround', 'ice', 'ghost', 'magnet', 'iron'];
+const floor = new THREE.Mesh(new THREE.BoxGeometry(14, 0.3, 14), new THREE.MeshStandardMaterial({ color: '#4b3f8a' })); floor.position.y = -0.15; floor.receiveShadow = true; scene.add(floor);
+if (view === 'close') {
+  TYPES.forEach((t, i) => { const a = makeFusakko(t, 'normal'); a.position.set((i - 2) * 0.95, 0, 0.7); a.rotation.y = 0.35; scene.add(a);
+    const b = makeFusakko(t, 'normal'); b.position.set((i - 2) * 0.95, 0, -0.9); b.rotation.y = Math.PI - 0.5; scene.add(b); });
+  cam.position.set(0, 2.9, 4.6); cam.lookAt(0, 0.3, -0.05);
+} else if (view === 'faces') {
+  FACES.forEach((n, i) => { const a = makeFusakko('allround', n); a.position.set((i % 3 - 1) * 1.0, 0, i < 3 ? -1.1 : 0.6); scene.add(a); });
+  cam.position.set(0, 2.6, 3.8); cam.lookAt(0, 0.35, -0.1);
+} else {
+  const COL = ['#ff8a3d', '#4fb3ff', '#6fdc7a', '#ff6fb5', '#ffeb6b'];
+  const PC = ['#fff', '#ffe45c', '#7aa2ff', '#a8ecff', '#9fe58f', '#ffaed3'];
+  const spots = [[0, 0, 0], [2, 1, Math.PI / 2], [-2, 1, Math.PI], [0, 3, -Math.PI / 2], [2, -2, 0.8]];
+  const cells = new Set(['1,0', '-1,1', '3,-1', '-3,-1', '1,2', '-1,-2', '0,-3', '-2,3', '3,2', ...spots.map((q) => `${q[0]},${q[1]}`)]);
+  [...cells].forEach((c, i) => { const [x, z] = c.split(',').map(Number); const m = new THREE.Mesh(new RoundedBoxGeometry(0.94, 0.94, 0.94, 3, 0.09), new THREE.MeshStandardMaterial({ color: PC[i % 6], roughness: 0.45 })); m.position.set(x, 0.47, z); m.castShadow = m.receiveShadow = true; scene.add(m); });
+  spots.forEach(([x, z, ry], i) => { const a = makeFusakko(TYPES[i], 'normal', COL[i]); a.position.set(x, 0.94, z); a.rotation.y = ry; scene.add(a); });
+  cam.position.set(6.4, 8.8, 6.4); cam.lookAt(0, 0, 0);
+}
+await charsReady(); renderer.render(scene, cam); document.title = 'ready';
+</script>

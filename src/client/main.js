@@ -5,6 +5,7 @@ import { Input, ACTIONS, DIR_ACTIONS, bindingLabel } from './input.js';
 import { Net } from './net.js';
 import { MEMBERS, memberById, memberImg } from '../shared/members.js';
 import { Cpu, CPU_LEVELS } from '../shared/cpu.js';
+import { makeFusakko, typeIcon, CHAR_HEIGHT } from './fusakko.js';
 
 const PLAYER_COLORS = ['#ff8a3d', '#4fb3ff', '#6fdc7a', '#ff6fb5'];
 const REGION_TINTS = [['#6a4fa8', '#5a4196'], ['#43589e', '#384b8c'], ['#3f6c79', '#355d69'], ['#7a4a8a', '#6a3d79']];
@@ -233,33 +234,23 @@ function buildFloor(board) {
   scene.add(floorGroup);
 }
 
-// ---------- プレイヤー(オリジナルキャラ) ----------
+// ---------- プレイヤー(キャラ「フサっ子」) ----------
+// 表情の状態。happy / effort は表示を続ける時刻、outAt は脱落した時刻
+const newMood = () => ({ happy: 0, effort: 0, wasAlive: false, outAt: null, blinkSeed: Math.random() * 4 });
+const OUT_SHOW = 1.6; // 脱落したあと、泣き顔で消えていくまでの秒数
+function setMood(slot, kind, sec) { const m = playerMeshes[slot]?.userData.mood; if (m) m[kind] = performance.now() / 1000 + sec; }
+function faceFor(p, m, nowSec, winner) {
+  if (!p.alive) return 'sad';
+  if (p.stun > 0) return 'stun';
+  if (p.carry != null || nowSec < m.effort) return 'effort';
+  if (winner || nowSec < m.happy) return 'happy';
+  return (nowSec + m.blinkSeed) % 4 < 0.14 ? 'blink' : 'normal';
+}
 function makePlayer(color) {
-  const g = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
-  const bellyMat = new THREE.MeshStandardMaterial({ color: '#fff1d6', roughness: 0.6 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: '#2a2246', roughness: 0.4 });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.26, 24, 18), bodyMat);
-  body.scale.set(1, 1.08, 1); body.position.y = 0.3;
-  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.17, 20, 14), bellyMat);
-  belly.position.set(0, 0.25, 0.14); belly.scale.set(1, 1.1, 0.6);
-  const earGeo = new THREE.ConeGeometry(0.08, 0.2, 12);
-  const earL = new THREE.Mesh(earGeo, bodyMat); earL.position.set(-0.14, 0.58, 0); earL.rotation.z = 0.35;
-  const earR = new THREE.Mesh(earGeo, bodyMat); earR.position.set(0.14, 0.58, 0); earR.rotation.z = -0.35;
-  const eyeGeo = new THREE.SphereGeometry(0.04, 12, 10);
-  const eyeL = new THREE.Mesh(eyeGeo, darkMat); eyeL.position.set(-0.09, 0.4, 0.22);
-  const eyeR = new THREE.Mesh(eyeGeo, darkMat); eyeR.position.set(0.09, 0.4, 0.22);
-  const footGeo = new THREE.SphereGeometry(0.08, 12, 10);
-  const footL = new THREE.Mesh(footGeo, bodyMat); footL.position.set(-0.1, 0.05, 0.05); footL.scale.set(1, 0.6, 1.3);
-  const footR = new THREE.Mesh(footGeo, bodyMat); footR.position.set(0.1, 0.05, 0.05); footR.scale.set(1, 0.6, 1.3);
-  for (const m of [body, belly, earL, earR, eyeL, eyeR, footL, footR]) { m.castShadow = true; g.add(m); }
-  // 自分の印(頭の上の三角)
-  const marker = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.18, 3), new THREE.MeshBasicMaterial({ color: '#ffeb6b' }));
-  marker.rotation.x = Math.PI; marker.position.y = 1.0; marker.visible = false;
-  g.add(marker);
+  const g = makeFusakko('allround', color);
   // 頭の上の顔アイコン(オンライン対戦のとき)
   const face = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthWrite: false }));
-  face.scale.set(0.62, 0.62, 1); face.position.y = 1.15; face.visible = false;
+  face.scale.set(0.62, 0.62, 1); face.position.y = 1.3; face.visible = false;
   g.add(face);
   // 気絶したときに頭の上で回る星
   const stars = new THREE.Group();
@@ -268,9 +259,9 @@ function makePlayer(color) {
     st.position.set(Math.cos(k * Math.PI / 2) * 0.28, 0, Math.sin(k * Math.PI / 2) * 0.28);
     stars.add(st);
   }
-  stars.position.y = 0.78; stars.visible = false;
+  stars.position.y = 0.95; stars.visible = false;
   g.add(stars);
-  g.userData = { marker, face, faceId: null, bodyMat, facing: 0, stars };
+  Object.assign(g.userData, { face, facing: 0, stars, mood: newMood() });
   return g;
 }
 const playerMeshes = PLAYER_COLORS.map((c) => { const m = makePlayer(c); m.visible = false; scene.add(m); return m; });
@@ -280,11 +271,12 @@ function faceTexture(id) {
   if (!faceTex.has(id)) { const t = texLoader.load(memberImg(id)); t.colorSpace = THREE.SRGBColorSpace; faceTex.set(id, t); }
   return faceTex.get(id);
 }
-// ラウンドの席に合わせて、キャラの色と顔を変える
+// ラウンドの席に合わせて、足元の輪の色と頭の上の顔を変える
 function dressPlayers() {
   playerMeshes.forEach((mesh, i) => {
     const r = roster.find((x) => x.slot === i);
-    mesh.userData.bodyMat.color.set(slotColor(i));
+    mesh.userData.char.setColor(slotColor(i));
+    mesh.userData.mood = newMood();
     const f = mesh.userData.face;
     if (r) { f.material.map = faceTexture(r.id); f.material.needsUpdate = true; f.visible = true; }
     else f.visible = false;
@@ -485,12 +477,21 @@ function strikeFlash(x, z) {
 }
 
 // ---------- プレイヤーの表示 ----------
-function updatePlayers(board) {
+function updatePlayers(board, nowSec) {
+  const winner = board.players.length > 1 && board.players.filter((p) => p.alive).length === 1;
   playerMeshes.forEach((mesh, i) => {
     const p = board.players[i];
-    mesh.visible = !!p && p.alive;
+    const mood = mesh.userData.mood, char = mesh.userData.char;
+    if (p?.alive) { mood.wasAlive = true; mood.outAt = null; }
+    else if (p && mood.wasAlive && mood.outAt == null) mood.outAt = nowSec;
+    const outT = p && !p.alive && mood.outAt != null ? (nowSec - mood.outAt) / OUT_SHOW : null;
+    mesh.visible = !!p && (p.alive || (outT != null && outT < 1));
     if (!mesh.visible) return;
-    mesh.userData.marker.visible = false;
+    // 脱落したら、泣き顔をしばらく見せてから小さくなって消える
+    mesh.scale.setScalar(outT == null ? 1 : Math.min(1, Math.max(0.01, (1 - outT) / 0.35)));
+    char.setType(p.type);
+    char.setFace(faceFor(p, mood, nowSec, winner));
+    char.setHandsUp(p.carry != null);
     const top = board.topHeight(p.x, p.z);
     let x = wx(p.x), z = wz(p.z), y = top;
     if (p.action) {
@@ -515,13 +516,12 @@ function updatePlayers(board) {
     // 向き(止まっているときも、最後に押した方向を向く)
     if (!p.action && p.dir && DIRS[p.dir]) mesh.userData.facing = Math.atan2(DIRS[p.dir].dx, DIRS[p.dir].dz);
     // 持ち上げているダイスは頭の上
-    if (p.carry != null) { const v = dieViews.get(p.carry); if (v) { v.mesh.scale.setScalar(0.62); v.mesh.position.set(x, y + 1.0, z); } }
+    if (p.carry != null) { const v = dieViews.get(p.carry); if (v) { v.mesh.scale.setScalar(0.62); v.mesh.position.set(x, y + CHAR_HEIGHT + 0.31, z); } }
     const stars = mesh.userData.stars;
     stars.visible = p.stun > 0;
     if (stars.visible) stars.rotation.y += 0.12;
-    mesh.userData.face.position.y = p.carry != null ? 1.65 : 1.15;
+    mesh.userData.face.position.y = p.carry != null ? 1.8 : 1.3;
     mesh.userData.face.visible = roster.length > 0 && countdown > 0; // 頭の上の顔は、最初の3カウントのあいだだけ
-    stars.position.y = p.carry != null ? 0.62 : 0.78;
     let diff = mesh.userData.facing - mesh.rotation.y;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
@@ -679,7 +679,7 @@ function updateCorners(board) {
       return `<div class="corner ${corner} ${r.slot === me ? 'me' : ''} ${alive ? '' : 'out'}" style="--c:${m.color}">
         <img class="face" src="${memberImg(r.id, alive ? '' : 'low')}" alt="">
         <div class="info"><div class="nm">${esc(r.name)}<span class="stars">${'★'.repeat(r.wins || 0)}</span></div>
-        <div class="sub">${TYPES[type]?.label ?? ''}${alive ? '' : ' ・ 脱落'}</div>
+        <div class="sub">${TYPES[type] ? `<img class="ticon" src="${typeIcon(type)}" alt="">${TYPES[type].label}` : ''}${alive ? '' : ' ・ 脱落'}</div>
         <div class="fc">${forecastHtml(inc)}</div></div>
         ${r.slot === me ? '<canvas class="myfoot" width="64" height="64" title="足元"></canvas>' : ''}</div>`;
     }).join('');
@@ -733,6 +733,8 @@ function popup(text, cls = '') {
 function handleEvents(list) {
   for (const e of list) {
     const mine = e.player === me;
+    if (e.type === 'score' || e.type === 'happy') setMood(e.player, 'happy', 1.2);
+    else if (e.type === 'throw') setMood(e.player, 'effort', 0.35);
     switch (e.type) {
       case 'score': if (mine) popup(e.chain >= 2 ? `${e.chain} CHAIN!  +${e.pts}` : `+${e.pts}`, e.chain >= 2 ? '' : 'small'); break;
       case 'chain': if (mine && e.snatch) popup('スナッチ!', 'happy'); break;
@@ -817,7 +819,7 @@ try { Object.assign(pSel, JSON.parse(localStorage.getItem(PRACTICE_KEY) || '{}')
 function renderPracticeSetup() {
   const opt = (key, val, html) => `<button data-k="${key}" data-v="${val}" class="${String(pSel[key]) === String(val) ? 'sel' : ''}">${html}</button>`;
   $('pSelf').innerHTML = MEMBERS.map((m) => opt('self', m.id, `<img src="${memberImg(m.id)}" alt="">${esc(m.name)}`)).join('');
-  $('pType').innerHTML = TYPE_KEYS.map((k) => opt('type', k, TYPES[k].label)).join('');
+  $('pType').innerHTML = TYPE_KEYS.map((k) => opt('type', k, `<img class="ticon" src="${typeIcon(k)}" alt="">${TYPES[k].label}`)).join('');
   const t = TYPES[pSel.type] ?? TYPES.allround;
   $('pTypeInfo').textContent = `攻撃ダイス: ${t.dice ? DICE_LABELS[t.dice] : '普通'} ・ 足の速さ: ${'★'.repeat(t.speed)} ・ 得意目: ${t.strong === 'all' ? '全部' : t.strong.join('・')}`;
   $('pCount').innerHTML = [1, 2, 3].map((n) => opt('count', n, `${n}人`)).join('');
@@ -948,8 +950,8 @@ function renderLobby() {
     const cpuBtns = x.online ? '' : `<div class="cpubtns">${Object.entries(CPU_LEVELS).map(([k, v]) =>
       `<button data-cpu="${x.id}" data-level="${x.cpu === k ? '' : k}" class="${x.cpu === k ? 'sel' : ''}">${v.label}</button>`).join('')}</div>`;
     const typeRow = x.id === myId
-      ? `<div class="cpubtns typebtns">${TYPE_KEYS.map((k) => `<button data-type="${k}" class="${x.type === k ? 'sel' : ''}">${TYPES[k].label}</button>`).join('')}</div>`
-      : `<small class="tp">${x.cpu ? 'タイプ: ランダム' : x.joined ? `タイプ: ${TYPES[x.type]?.label ?? ''}` : ''}</small>`;
+      ? `<div class="cpubtns typebtns">${TYPE_KEYS.map((k) => `<button data-type="${k}" class="${x.type === k ? 'sel' : ''}"><img class="ticon" src="${typeIcon(k)}" alt="">${TYPES[k].label}</button>`).join('')}</div>`
+      : `<small class="tp">${x.cpu ? 'タイプ: ランダム' : x.joined && TYPES[x.type] ? `<img class="ticon" src="${typeIcon(x.type)}" alt="">${TYPES[x.type].label}` : ''}</small>`;
     return `<div class="lcard"><div class="mcard ${x.joined ? 'on' : 'off'} ${x.cpu ? 'cpu' : ''}" style="--c:${m.color}"><img src="${memberImg(x.id)}" alt=""><b>${esc(m.name)}</b><small>${st}</small></div>${typeRow}${cpuBtns}</div>`;
   }).join('');
   $('lobbyList').querySelectorAll('[data-cpu]').forEach((b) => b.addEventListener('click', () => {
@@ -1295,7 +1297,7 @@ function step(dt, nowSec) {
   if (board && mode !== 'none') {
     updateDice(board, nowSec);
     updateWarnings(board, nowSec, dt);
-    updatePlayers(board);
+    updatePlayers(board, nowSec);
     updateHud(board);
   }
   updateCamera(board);

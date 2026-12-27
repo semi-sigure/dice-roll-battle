@@ -135,3 +135,19 @@ span.ocol { display: inline-flex; flex-direction: column; gap: 2px; vertical-ali
 #myOjama img.od { width: 26px; height: 26px; border-radius: 5px; border: 1px solid #00000088; }
 #myOjama i.jumbo { display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; font-style: normal; font-weight: 800; border-radius: 5px; background: #fff3b0; color: #222; }
 #myOjama .none { color: #cfc8ff; font-size: 12px; align-self: center; }
+
+/* タイプのアイコン(フサっ子) */
+.ticon { object-fit: contain; vertical-align: middle; }
+#pType button { padding: 6px 12px; border-radius: 16px; }
+.opts button .ticon { display: block; width: 58px; height: 58px; margin: 0 auto 2px; }
+.lcard .typebtns { max-width: 200px; }
+.typebtns button { width: 62px; padding: 4px 0; font-size: 9px; border-radius: 12px; white-space: nowrap; }
+.typebtns button .ticon { display: block; width: 36px; height: 36px; margin: 0 auto 2px; }
+.lcard small.tp .ticon { width: 28px; height: 28px; margin-right: 4px; }
+.corner .sub .ticon { width: 24px; height: 24px; margin-right: 4px; }
+/* 4人が横に並ぶ幅。低い画面では中をスクロールする */
+#lobby .card { max-width: 940px; padding: 22px 28px; }
+#lobby .lcard { width: 200px; }
+.overlay .card { max-height: 98vh; overflow-y: auto; }
+#practice .card { padding: 18px 40px; }
+#practice .opts { margin: 4px 0; }
