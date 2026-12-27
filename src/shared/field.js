@@ -327,7 +327,7 @@ export class Board {
       const r = this.canReceiveRoll(standing, nx, nz);
       // 2段目のダイスに乗っていて、隣の2段目が消えかけなら、転がして上書きする(すぐ消える)
       const ow = standing.kind !== 'ice' && this.baseHeight(standing) >= 0.99 && !!this.overwritable(nx, nz);
-      if (r.ok && (nbTop < curTop - STEP_UP || r.swap || ow)) {
+      if (r.ok && (nbTop < curTop - STEP_UP || r.swap || ow || r.onSinking)) {
         if (standing.kind === 'ice') return this.slideIce(p, standing, dirKey, true);
         return this.doRoll(p, standing, nx, nz, dirKey, r.swap);
       }
@@ -368,6 +368,8 @@ export class Board {
       if (lower.jumbo || lower.anim) return { ok: false };
       if (lower.kind === 'ghost' && lower.state === 'idle' && base < 0.05) return { ok: true, swap: lower };
       if (this.isClear(lower)) return { ok: base < 0.05 || base >= 0.99, crush: true }; // 透明な沈みかけは潰して入る
+      // 実体のある沈みかけ(1段目)の上へは、乗っているダイスごと転がって乗れる(実質2段目)
+      if (lower.state === 'sinking' && !lower.jumbo && !this.dropWarned(x, z) && d.kind !== 'ice') return { ok: true, onSinking: true };
       // 2段目のダイスは、1段目のダイスの上を転がっていける(ゆうれいの上には乗れない)
       if (lower.state === 'idle' && lower.h >= 0.99 && base >= 0.99 && lower.kind !== 'ghost' && !this.dropWarned(x, z)) return { ok: true };
     }

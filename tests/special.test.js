@@ -680,6 +680,18 @@ test('その場ジャンプの直後(すぐ)の方向は同時入力、少し後
   }
 });
 
+test('ダイスに乗ったまま、実体のある沈みかけのダイスの上へ転がって乗れる(実質2段目)', () => {
+  const b = vs();
+  const r = put(b, 1, 1, 3);
+  const k = put(b, 2, 1, 5); k.state = 'sinking'; k.h = 0.8; k.chain = 1; k.owner = 0;
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E'));
+  assert.equal(r.x, 2); assert.equal(b.levelOf(r), 1);
+  assert.equal(b.players[0].x, 2);
+  run(b, 0.5);
+  assert.equal(r.state, 'idle'); // 下が消えるまでは判定しない
+});
+
 test('持ち上げ → 置く(目はそのまま)', () => {
   const b = vs();
   const d = put(b, 1, 1, 4);

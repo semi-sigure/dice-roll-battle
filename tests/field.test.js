@@ -205,7 +205,7 @@ test('落ちたダイスが条件を満たさなければ、チェインにな�
   assert.equal(top.state, 'idle');
 });
 
-test('沈みかけが高いうちは上に転がせない(段差で止まり、歩きにもならない)', () => {
+test('沈みかけが実体のあるうちでも、乗っているダイスごと上に転がって乗れる', () => {
   const f = emptyField();
   put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
   f.settle(b, true);
@@ -213,7 +213,7 @@ test('沈みかけが高いうちは上に転がせない(段差で止まり、�
   put(f, 2, 0, 5);
   f.player.x = 2; f.player.z = 0;
   f.move('W');
-  assert.equal(f.stack(1, 0).length, 1);
+  assert.equal(f.stack(1, 0).length, 2);
 });
 
 test('1段目が全部埋まるとゲームオーバー', () => {
