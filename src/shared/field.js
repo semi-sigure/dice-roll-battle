@@ -1,6 +1,8 @@
 // ダイスロール・バトル — 盤面のゲームロジック
 // 描画に依存しない純粋なJS。ブラウザ(練習モード)とサーバー(オンライン対戦)の両方で動く。
 
+import { attackFor } from './attack.js';
+
 export const SIZE = 6; // 練習モードのフィールド(6×6)
 export const VS_W = 6, VS_D = 4; // 対戦の1人分のフィールド(6×4)
 
@@ -31,9 +33,8 @@ export const TIMING = {
 // ジャンボダイスのリンク数: 半分以上残っていれば8個分、半分以上沈むと4個分
 export const JUMBO_LINKS = { full: 8, half: 4 };
 
-// specialEvery: 攻撃ダイスのうち何個に1個を特殊ダイスにするか(鉄が強すぎたらここで調整)
-// おじゃまダイス: スコア perDie 点ごとに1個。相手の一覧に並び、waveInterval 秒ごとに先頭から perWave 個ずつ降る
-export const ATTACK = { perDie: 20, maxPerSend: 12, specialEvery: 3, perWave: 3, waveInterval: 3.0, firstDelay: 1.0 };
+// おじゃまダイス: 送る個数と種類は attack.js の表で決まる。相手の一覧に並び、waveInterval 秒ごとに先頭から perWave 個ずつ降る
+export const ATTACK = { perWave: 3, waveInterval: 3.0, firstDelay: 1.0 };
 
 // タイプ(原作のキャラの能力に合わせた5種類)
 export const TYPES = {
@@ -46,12 +47,12 @@ export const TYPES = {
 export const TYPE_KEYS = Object.keys(TYPES);
 export const DICE_LABELS = { ice: '氷', ghost: 'ゆうれい', magnet: '磁石', iron: '鉄' };
 const SPEED = { 1: 0.7, 2: 1, 3: 1.15, 4: 1.3 }; // 足の速さ(★の数)→ 動きの速さの倍率
-export const STRONG_MULT = { strong: 1.5, all: 1.2 }; // 得意目で消したスコアは、攻撃として多めに数える
 export const STUN_TIME = 3; // 鉄ダイスに潰されたときの気絶の秒数
 
 const STEP_UP = 0.5; // これ以下の段差なら歩いて上れる
 const CLEAR_AT = 0.5; // 1段目の沈みかけは、この高さまで沈むと透明になり、潰せる
 const DROP_HEIGHT = 8;
+const BOUNCE_HEIGHT = 2; // 持ち上げているダイスに当たる高さ(足もとから)
 const GRAVITY = 28;
 const SLOW_FALL = 4; // 2段目に自動で降ってくるダイスの落ちる速さ(上限)
 const OJAMA_FALL = 3; // 攻撃で降ってくるおじゃまダイスの落ちる速さ(上限)
@@ -132,6 +133,12 @@ function orientationWithTop(v) {
   return { t: 1, n: 2, e: 3 };
 }
 
+// 上の目はそのまま、横向きに k 回(90度ずつ)回す
+function spin(o, k) {
+  for (let i = 0; i < k; i++) o = { t: o.t, n: o.e, e: 7 - o.n };
+  return o;
+}
+
 const ACTIVE = (s) => s === 'sinking' || s === 'fading';
 
 export class Board {
@@ -154,9 +161,9 @@ export class Board {
     this.events = [];
     this.players = this.regions.map((r, i) => ({
       idx: i, x: r.x0, z: r.z0, action: null, alive: true,
-      score: 0, vanished: 0, maxChain: 0, chainScore: 0, bestChainScore: 0,
-      pool: 0, jumboNext: 2, held: null, queued: null,
-      type: TYPES[types[i]] ? types[i] : 'allround', dir: 'S', stun: 0, carry: null, sent: 0,
+      score: 0, vanished: 0, maxChain: 0, bestChainScore: 0,
+      jumboNext: 2, held: null, queued: null,
+      type: TYPES[types[i]] ? types[i] : 'allround', dir: 'S', stun: 0, carry: null,
     }));
     this.ojama = this.players.map(() => []); // プレイヤーごとの、降ってくる予定のおじゃまダイス(順番どおり) {t, n, e, kind}
     this.ojamaTimer = this.players.map(() => 0);
@@ -253,7 +260,7 @@ export class Board {
     for (let z = r.z0; z < r.z0 + r.d; z++)
       for (let x = r.x0; x < r.x0 + r.w; x++) {
         const s = this.stack(x, z);
-        if (s.length !== 1 || this.warnings.some((w) => w.x === x && w.z === z)) continue;
+        if (s.length !== 1 || this.carrierAt(x, z) || this.warnings.some((w) => w.x === x && w.z === z)) continue;
         const d = this.die(s[0]);
         if (d.state !== 'idle' || d.anim || d.jumbo || d.kind === 'ghost') continue;
         spots.push({ x, z });
@@ -864,11 +871,6 @@ export class Board {
       }
     }
 
-    // 一連のチェインが終わったらチェインスコアをリセット
-    const activeOwners = new Set();
-    for (const d of this.dice.values()) if (ACTIVE(d.state) && d.owner != null) activeOwners.add(d.owner);
-    for (const p of this.players) if (!activeOwners.has(p.idx)) p.chainScore = 0;
-
     this.updateSpawns(dt);
 
     // 降ってくる攻撃
@@ -887,7 +889,9 @@ export class Board {
       if (!this.players[pi].alive) { q.length = 0; return; }
       this.ojamaTimer[pi] -= dt;
       if (this.ojamaTimer[pi] > 0) return;
-      for (const o of q.splice(0, ATTACK.perWave)) this.dropDie(pi, o);
+      // 降らせる場所がないものは一覧に残し、次の回に持ち越す
+      const wave = q.splice(0, ATTACK.perWave);
+      q.unshift(...wave.filter((o) => !this.dropDie(pi, o)));
       this.ojamaTimer[pi] = ATTACK.waveInterval;
     });
 
@@ -976,7 +980,7 @@ export class Board {
   }
 
   // 透明になった沈みかけの上のダイスは、自動で落ちて下を潰す。
-  // 落ちたダイスは、同じ目で条件を満たせばチェイン(予約チェインとしてスコア2倍)
+  // 落ちたダイスは、同じ目で条件を満たせばチェイン(予約チェイン: チェイン数が2増える)
   dropThrough(d) {
     const s = this.stack(d.x, d.z);
     if (s.length < 2) return;
@@ -985,7 +989,7 @@ export class Board {
     const owner = d.owner ?? this.region(d.x, d.z);
     this.removeDie(d);
     this.events.push({ type: 'crush', x: upper.x, z: upper.z });
-    this.settle(upper, owner, 2);
+    this.settle(upper, owner, true);
     if (upper.state === 'sinking') this.events.push({ type: 'reserve', x: upper.x, z: upper.z, chain: upper.chain, player: owner });
   }
 
@@ -997,7 +1001,7 @@ export class Board {
     for (const [x, z] of cells) {
       if (!this.inBounds(x, z)) continue;
       const u = this.topDie(x, z);
-      if (u && u.state === 'idle' && !u.anim) this.settle(u, owner, 2);
+      if (u && u.state === 'idle' && !u.anim) this.settle(u, owner, true);
     }
   }
 
@@ -1012,13 +1016,13 @@ export class Board {
     const upper = this.die(s[0]);
     if (upper.state !== 'idle' || upper.anim) return;
     if (upper.t === lowerValue && upper.t !== 1) {
-      // 予約チェイン
+      // 予約チェイン: チェイン数が2増える
       upper.state = 'sinking';
       upper.h = 1;
-      upper.chain = chain + 1;
+      upper.chain = chain + 2;
       upper.owner = owner;
       const links = this.linkCount(this.component(upper));
-      this.addScore(owner, upper.t, links, upper.chain, 2, 1);
+      this.addScore(owner, upper.t, links, upper.chain, 1);
       this.events.push({ type: 'reserve', x, z, chain: upper.chain, player: owner });
     } else {
       this.settle(upper, null);
@@ -1035,23 +1039,21 @@ export class Board {
     return -1;
   }
 
-  flushAttack(pi) {
+  // 消した目とCS(その1回の点数)から攻撃表を引いて、狙う相手の一覧の後ろに並べる
+  sendAttack(pi, value, cs, snatch = false) {
     if (this.players.length < 2) return;
     const p = this.players[pi];
-    const n = Math.min(Math.floor(p.pool / ATTACK.perDie), ATTACK.maxPerSend);
-    if (n <= 0) return;
+    const { normal, special } = attackFor(p.type, value, cs, snatch);
+    const n = normal + special;
     const to = this.nextAlive(pi);
-    if (to < 0) return;
-    p.pool -= n * ATTACK.perDie;
+    if (n <= 0 || to < 0) return;
     const kind = TYPES[p.type]?.dice ?? null;
-    let special = 0;
     const q = this.ojama[to];
     if (!q.length) this.ojamaTimer[to] = ATTACK.firstDelay;
     for (let i = 0; i < n; i++) {
-      p.sent++;
-      const k = kind && p.sent % ATTACK.specialEvery === 0 ? kind : null;
-      if (k) special++;
-      q.push({ ...randomOrientation(this.rng), kind: k }); // 目は送った時点で決まり、一覧に表示される
+      // 目は送った時点で決まる: 1〜消した目のどれか
+      const o = spin(orientationWithTop(1 + Math.floor(this.rng() * value)), Math.floor(this.rng() * 4));
+      q.push({ ...o, kind: i >= normal ? kind : null });
     }
     this.events.push({ type: 'attack', from: pi, to, n, kind, special });
   }
@@ -1073,23 +1075,38 @@ export class Board {
     return true;
   }
 
-  // o: 降らせるダイス({t, n, e, kind})。目が決まっていなければランダム
+  // ダイスを持ち上げているプレイヤーがいるマスか
+  carrierAt(x, z) { return this.players.find((p) => p.alive && p.carry != null && p.x === x && p.z === z) ?? null; }
+
+  // 上から降らせてよいマスか(原作「落下ダイスの仕様」)。次のマスには降らない:
+  // 2段目まで積まれている(落下中のものも数える)・沈みかけや消えかけがある・せり上がっている途中・ダイスを持ち上げている人がいる
+  canDropAt(x, z) {
+    const s = this.stack(x, z);
+    if (s.length >= 2 || (s.length && this.die(s[0]).jumbo) || this.vanishingAt(x, z)) return false;
+    if (this.hasGhost(x, z) || s.some((id) => this.die(id).state === 'rising')) return false;
+    if (this.carrierAt(x, z)) return false;
+    let n = s.length;
+    for (const d of this.dice.values()) if (d.state === 'falling' && !d.jumbo && d.x === x && d.z === z) n++;
+    return n < 2;
+  }
+
+  // o: 降らせるダイス({t, n, e, kind})。目が決まっていなければランダム。場所がなければ false
   dropDie(ri, o0 = null) {
     const kind = o0?.kind ?? null;
     const r = this.regions[ri];
     const spots = [];
     for (let z = r.z0; z < r.z0 + r.d; z++)
       for (let x = r.x0; x < r.x0 + r.w; x++) {
-        const s = this.stack(x, z);
-        if (s.length < 2 && !(s.length && this.die(s[0]).jumbo) && !this.vanishingAt(x, z)) spots.push({ x, z });
+        if (this.canDropAt(x, z)) spots.push({ x, z });
       }
-    if (!spots.length) return;
+    if (!spots.length) return false;
     const c = spots[Math.floor(this.rng() * spots.length)];
     const o = o0?.t ? { t: o0.t, n: o0.n, e: o0.e } : randomOrientation(this.rng);
     // おじゃまダイスは、ゆっくり降ってくる
     const d = { id: this.nextId++, x: c.x, z: c.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT + this.rng() * 2, vy: 0, chain: 0, owner: null, anim: null, slow: OJAMA_FALL };
     if (kind) d.kind = kind;
     this.dice.set(d.id, d);
+    return true;
   }
 
   dropJumbo(ri, v) {
@@ -1138,13 +1155,21 @@ export class Board {
       return;
     }
     const thrown = d.thrownBy != null;
+    // 頭の上にダイスを持ち上げていれば、降ってきたダイス(攻撃・自動落下)を跳ね返せる。跳ね返したダイスは無くなる
+    if (d.slow || d.auto) {
+      const c = this.carrierAt(d.x, d.z);
+      if (c && d.y <= this.topHeight(d.x, d.z) + BOUNCE_HEIGHT) {
+        this.dice.delete(d.id);
+        this.events.push({ type: 'bounce', player: c.idx, x: d.x, z: d.z });
+        return;
+      }
+    }
     if (!thrown && this.vanishingAt(d.x, d.z)) {
       const ri = this.region(d.x, d.z);
       const r = this.regions[ri];
       const spots = [];
       if (r) for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) {
-        const s = this.stack(x, z);
-        if (s.length < 2 && !(s.length && this.die(s[0]).jumbo) && !this.vanishingAt(x, z) && this.topHeight(x, z) < d.y) spots.push({ x, z });
+        if (this.canDropAt(x, z) && this.topHeight(x, z) < d.y) spots.push({ x, z });
       }
       if (spots.length) { const c = spots[Math.floor(this.rng() * spots.length)]; d.x = c.x; d.z = c.z; }
       else { this.dice.delete(d.id); return; }
@@ -1259,7 +1284,8 @@ export class Board {
     }
   }
 
-  settle(d, by, mult = 1) {
+  // reserve: 予約チェイン(沈みかけの上から落ちてきた)。チェイン数が2増え、最初の1回でも2チェイン目から数える
+  settle(d, by, reserve = false) {
     if (!this.dice.has(d.id) || d.state !== 'idle' || d.anim) return;
     const lv = this.levelOf(d);
     if (lv < 0) return;
@@ -1282,15 +1308,17 @@ export class Board {
     const canChain = active.length > 0 && links >= d.t;
 
     if (canChain) {
-      const chain = Math.max(...active.map((o) => o.chain)) + 1;
+      const chain = Math.max(...active.map((o) => o.chain)) + (reserve ? 2 : 1);
       for (const o of fresh) this.vanish(o, chain, owner);
       const snatch = active.some((o) => o.owner != null && o.owner !== owner);
-      this.addScore(owner, d.t, links, chain, mult, fresh.length);
+      for (const o of active) o.owner = owner; // チェインの所有権が移る(スナッチの判定は、移ったその1回だけ)
+      this.addScore(owner, d.t, links, chain, fresh.length, snatch);
       this.events.push({ type: 'chain', x: d.x, z: d.z, chain, value: d.t, player: owner, snatch });
     } else if (active.length === 0 && comp.length >= d.t) {
       // バニッシュに必要な個数は、ジャンボも1個として数える
-      for (const o of comp) this.vanish(o, 1, owner);
-      this.addScore(owner, d.t, links, 1, mult, comp.length);
+      const chain = reserve ? 2 : 1;
+      for (const o of comp) this.vanish(o, chain, owner);
+      this.addScore(owner, d.t, links, chain, comp.length);
       this.events.push({ type: 'vanish', x: d.x, z: d.z, value: d.t, links, player: owner });
     }
   }
@@ -1310,33 +1338,23 @@ export class Board {
     if (count === 0) return;
     p.score += count;
     p.vanished += count;
-    p.chainScore += count;
-    p.bestChainScore = Math.max(p.bestChainScore, p.chainScore);
-    p.pool += count * this.strongMult(p, 1);
+    p.bestChainScore = Math.max(p.bestChainScore, count);
     this.events.push({ type: 'happy', count, player: pi });
     // 最初のハッピーワンでジャンボ(ほかのジャンボが出ているあいだは送れず、次のハッピーワンに持ち越し)
     if (!p.happyDone && this.sendJumbo(pi, 2)) p.happyDone = true;
-    this.flushAttack(pi);
   }
 
-  strongMult(p, value) {
-    const st = TYPES[p.type]?.strong;
-    if (st === 'all') return STRONG_MULT.all;
-    return st && st.includes(value) ? STRONG_MULT.strong : 1;
-  }
-
-  addScore(pi, value, links, chain, mult, diceCount) {
+  // スコア = 目 × リンク数 × チェイン数。この1回ぶんの点数がチェインスコア(CS)で、攻撃もこれで決まる
+  addScore(pi, value, links, chain, diceCount, snatch = false) {
     const p = this.players[pi];
     if (!p) return;
-    const pts = value * links * chain * mult;
+    const pts = value * links * chain;
     p.score += pts;
-    p.chainScore += pts;
-    p.bestChainScore = Math.max(p.bestChainScore, p.chainScore);
+    p.bestChainScore = Math.max(p.bestChainScore, pts); // MCS = 1回で取った点数の最大
     p.maxChain = Math.max(p.maxChain, chain);
     p.vanished += diceCount;
-    p.pool += pts * this.strongMult(p, value);
     this.events.push({ type: 'score', pts, value, links, chain, player: pi });
-    this.flushAttack(pi); // チェインの途中でも攻撃
+    this.sendAttack(pi, value, pts, snatch);
   }
 
   // ---------- CPUの先読み用 ----------
@@ -1523,5 +1541,5 @@ export class Field extends Board {
   canAct() { return super.canAct(0); }
   // move('E') でも move(0, 'E') でも呼べる(画面からは後者で呼ばれる)
   move(a, b) { return b === undefined ? super.move(0, a) : super.move(a, b); }
-  settle(d, by, mult) { return super.settle(d, by === true ? 0 : by === false ? null : by, mult); }
+  settle(d, by, reserve) { return super.settle(d, by === true ? 0 : by === false ? null : by, reserve); }
 }

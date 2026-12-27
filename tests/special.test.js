@@ -1,6 +1,7 @@
 // node tests/special.test.js — タイプ・特殊ダイス・ジャンプ/持ち上げのテスト
 import assert from 'node:assert/strict';
-import { Board, TIMING, ATTACK, STUN_TIME, rollOrientation } from '../src/shared/field.js';
+import { Board, TIMING, STUN_TIME, rollOrientation } from '../src/shared/field.js';
+import { ATTACK_TABLE, attackFor } from '../src/shared/attack.js';
 
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log('ok -', name); }
@@ -33,26 +34,82 @@ test('足の速さ: アイアン(★1)は遅く、アイス(★4)は速い', () 
   assert.ok(Math.abs(b.players[1].action.dur - TIMING.walk / 1.3) < 1e-9);
 });
 
-test('得意目: アイスは3と4で消すと攻撃1.5倍、それ以外は等倍', () => {
-  const b = vs(['ice', 'allround']);
-  for (let i = 0; i < 3; i++) put(b, i, 0, 3);
-  b.settle(b.die(b.stack(2, 0)[0]), 0); // 9点 → 13.5
-  assert.ok(Math.abs(b.players[0].pool - 13.5) < 1e-9);
-  for (let i = 0; i < 5; i++) put(b, i, 2, 5);
-  b.settle(b.die(b.stack(4, 2)[0]), 0); // 25点 → 25
-  assert.ok(Math.abs(b.players[0].pool + b.ojama[1].length * ATTACK.perDie - 38.5) < 1e-9);
+test('攻撃表: 原作のしきい値どおり(通常とスナッチで別の列を見る)', () => {
+  const at = (...a) => { const r = attackFor(...a); return [r.normal, r.special]; };
+  assert.deepEqual(at('allround', 2, 4), [3, 0]);
+  assert.deepEqual(at('allround', 2, 40), [0, 0]);
+  assert.deepEqual(at('allround', 6, 78), [0, 0]);
+  assert.deepEqual(at('allround', 6, 84), [1, 0]);
+  assert.deepEqual(at('ice', 3, 188), [1, 1]);
+  assert.deepEqual(at('ice', 3, 189), [1, 2]);
+  assert.deepEqual(at('ice', 3, 189, true), [0, 3]);
+  assert.deepEqual(at('magnet', 5, 25), [0, 2]); // バニッシュだけで磁石2個
+  assert.deepEqual(at('ghost', 6, 600), [0, 3]);
+  assert.deepEqual(at('iron', 2, 240), [0, 2]);
+  assert.deepEqual(at('iron', 2, 300), [1, 0]); // CSが高すぎると弱くなる
+  assert.deepEqual(at('iron', 1, 10), [0, 0]); // ハッピーワンは攻撃なし
+  for (const [type, t] of Object.entries(ATTACK_TABLE)) for (const v of [2, 3, 4, 5, 6]) {
+    for (const c of [0, 1]) { const xs = t[v].map((r) => r[c]).filter((x) => x != null); assert.deepEqual(xs, [...xs].sort((a, b) => a - b), type + v); }
+    for (const r of t[v]) assert.ok(r[2] + r[3] <= 3);
+  }
 });
 
-test('攻撃ダイスは3個に1個が、そのタイプの特殊ダイスになる', () => {
-  const b = vs(['iron', 'allround']);
-  b.players[0].pool = ATTACK.perDie * 6;
-  b.flushAttack(0);
-  assert.equal(b.ojama[1].length, 6);
-  assert.equal(b.ojama[1].filter((a) => a.kind === 'iron').length, 2);
-  const c = vs(['allround', 'allround']);
-  c.players[0].pool = ATTACK.perDie * 6;
-  c.flushAttack(0);
-  assert.equal(c.ojama[1].filter((a) => a.kind).length, 0); // オールラウンドは普通のダイスだけ
+test('MCSは、つなげた合計ではなく1回で取った点数の最大', () => {
+  const b = vs();
+  for (let i = 0; i < 3; i++) put(b, i, 0, 3);
+  b.settle(b.die(b.stack(2, 0)[0]), 0); // 9
+  b.settle(put(b, 3, 0, 3), 0); // 24
+  assert.equal(b.players[0].score, 33);
+  assert.equal(b.players[0].bestChainScore, 24);
+});
+
+test('スナッチはスナッチ用の列で攻撃し、所有権が移るので次からは通常に戻る', () => {
+  const b = vs(['allround', 'magnet']);
+  for (const x of [4, 5]) { const s = put(b, x, 0, 3); s.state = 'sinking'; s.h = 0.9; s.chain = 4; s.owner = 0; }
+  b.settle(put(b, 6, 0, 3), 1); // 3×3×5 = 45
+  assert.deepEqual(b.events.filter((e) => e.type === 'chain').map((e) => e.snatch), [true]);
+  assert.ok([4, 5].every((x) => b.die(b.stack(x, 0)[0]).owner === 1));
+  b.settle(put(b, 7, 0, 3), 1);
+  assert.deepEqual(b.events.filter((e) => e.type === 'chain').map((e) => e.snatch), [true, false]);
+});
+
+test('おじゃまダイスは、せり上がり中・沈みかけ・持ち上げている人のマスには降らず、場所がなければ持ち越す', () => {
+  const b = vs();
+  for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) { put(b, x, z, 6); put(b, x, z, 6); }
+  b.checkLose = () => {};
+  b.sendAttack(0, 5, 60);
+  run(b, 5);
+  assert.equal(b.ojama[1].length, 1); // 場所がないので一覧に残る
+  const u = b.die(b.stack(8, 1)[1]); b.removeDie(u); // 1か所だけ空く
+  const l = b.die(b.stack(8, 1)[0]);
+  l.state = 'rising'; assert.equal(b.canDropAt(8, 1), false);
+  l.state = 'sinking'; assert.equal(b.canDropAt(8, 1), false);
+  l.state = 'idle'; place(b, 1, 8, 1); b.players[1].carry = 999;
+  assert.equal(b.canDropAt(8, 1), false);
+  b.players[1].carry = null; assert.equal(b.canDropAt(8, 1), true);
+  run(b, 8);
+  assert.equal(b.ojama[1].length, 0);
+  assert.equal(b.stack(8, 1).length, 2);
+});
+
+test('ダイスを持ち上げていると、頭の上に降ってきたダイスを跳ね返せる(鉄でも気絶しない)', () => {
+  for (const lift of [true, false]) {
+    const b = vs();
+    place(b, 0, 2, 2); b.players[0].dir = 'E'; put(b, 3, 2, 4);
+    const iron = { id: b.nextId++, x: 2, z: 2, t: 2, n: 1, e: 3, kind: 'iron', state: 'falling', h: 1, y: 8, vy: 0, chain: 0, owner: null, anim: null, slow: 3 };
+    b.dice.set(iron.id, iron);
+    if (lift) assert.ok(b.lift(0));
+    run(b, 3);
+    assert.equal(b.dice.has(iron.id), !lift);
+    assert.equal(b.events.some((e) => e.type === 'stun'), !lift);
+    if (lift) assert.ok(b.players[0].carry != null);
+  }
+});
+
+test('攻撃ダイスは、普通のダイスのあとに、そのタイプの特殊ダイスが並ぶ', () => {
+  const b = vs(['ice', 'allround']);
+  b.sendAttack(0, 4, 216); // 普通1 + 氷2
+  assert.deepEqual(b.ojama[1].map((o) => o.kind), [null, 'ice', 'ice']);
 });
 
 test('氷ダイス: 押すとぶつかるまで滑り、目は変わらない', () => {
@@ -549,8 +606,7 @@ test('壁の真横で投げると、自分の上に落ちてきて、そのダ�
 
 test('攻撃の予告: 降ってくる予定のダイスを、降る順に目つきで一覧にできる(スナップショットでも)', () => {
   const b = vs(['iron', 'allround']);
-  b.players[0].pool = ATTACK.perDie * 3;
-  b.flushAttack(0);
+  b.sendAttack(0, 5, 105); b.sendAttack(0, 2, 60); // 普通2個、つづけて鉄1個
   const inc = b.incoming(1);
   assert.equal(inc.list.length, 3);
   assert.deepEqual(inc.list.map((o) => o[1]), [0, 0, 'iron']);

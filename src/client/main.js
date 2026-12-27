@@ -733,6 +733,7 @@ function handleEvents(list) {
       case 'happy': if (mine) popup(`HAPPY ONE!  ×${e.count}`, 'happy'); break;
       case 'reserve': if (mine) popup('予約チェイン!', 'small'); break;
       case 'cancel': if (e.region === me) popup('出現中止!', 'small'); break;
+      case 'bounce': if (mine) popup('跳ね返した!', 'happy'); break;
       case 'strike': strikeFlash(e.x, e.z); break;
       case 'stun': if (e.player === me) popup('気絶!', 'danger'); break;
       case 'stack': if (mine) popup('2段積み!', 'small'); break;

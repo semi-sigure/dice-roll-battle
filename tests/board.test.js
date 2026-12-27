@@ -104,29 +104,28 @@ test('1段目と2段目のダイスはつながらない', () => {
   assert.equal(u.state, 'idle');
 });
 
-test('スコア20点ごとに、時計回りで次の人へダイスが降る', () => {
+test('消すたびに攻撃表を引き、時計回りで次の人へダイスが降る', () => {
   const b = vs();
-  // 4を4個 → 4×4×1 = 16点(まだ攻撃なし)、つづけて5を5個 → 25点 合計41点 → 2個
+  // オールラウンド: 4を4個(CS 16)は攻撃なし、3を3個(CS 9)は3個
   for (let i = 0; i < 4; i++) put(b, i, 0, 4);
   b.settle(b.die(b.stack(3, 0)[0]), 0);
   assert.equal(b.ojama[1].length, 0);
-  for (let i = 0; i < 5; i++) put(b, i, 2, 5);
-  b.settle(b.die(b.stack(4, 2)[0]), 0);
-  assert.equal(b.ojama[1].length, 2); // 次の人(プレイヤー1)の一覧に並ぶ
-  // オールラウンドは得意目が「全部」なので攻撃は1.2倍に数える
-  assert.ok(Math.abs(b.players[0].pool - (41 * 1.2 - 2 * ATTACK.perDie)) < 1e-9);
+  for (let i = 0; i < 3; i++) put(b, i, 2, 3);
+  b.settle(b.die(b.stack(2, 2)[0]), 0);
+  assert.equal(b.ojama[1].length, 3); // 次の人(プレイヤー1)の一覧に並ぶ
+  assert.ok(b.ojama[1].every((o) => o.t >= 1 && o.t <= 3)); // 目は消した目以下
   run(b, 6); // おじゃまダイスはゆっくり降ってくる
   const inRegion1 = [...b.dice.values()].filter((d) => b.region(d.x, d.z) === 1 && d.state === 'idle');
-  assert.equal(inRegion1.length, 2);
+  assert.equal(inRegion1.length, 3);
 });
 
 test('チェインの途中でも攻撃が出る', () => {
   const b = vs();
   for (let i = 0; i < 3; i++) put(b, i, 0, 3);
-  b.settle(b.die(b.stack(2, 0)[0]), 0); // 9点
+  b.settle(b.die(b.stack(2, 0)[0]), 0); // CS 9 → 3個
   const d = put(b, 3, 0, 3);
-  b.settle(d, 0); // 3×4×2 = 24点 → 合計33点 → 1個
-  assert.equal(b.ojama[1].length, 1);
+  b.settle(d, 0); // 3×4×2 = CS 24 → 2個
+  assert.equal(b.ojama[1].length, 5);
   assert.ok([...b.dice.values()].some((o) => o.state === 'sinking'));
 });
 
@@ -345,8 +344,7 @@ test('消えかけのダイスの上には、攻撃も自動の2段目も降っ�
 
 test('おじゃまダイスは一覧に並び、先頭から一度に3個まで順番に降る', () => {
   const b = vs();
-  b.players[0].pool = ATTACK.perDie * 7;
-  b.flushAttack(0);
+  for (let i = 0; i < 7; i++) b.sendAttack(0, 5, 60); // 5をCS 60 → 1個ずつ
   assert.equal(b.ojama[1].length, 7);
   const list = b.incoming(1).list.map((o) => o[0]);
   assert.equal(list.length, 7);

@@ -180,7 +180,7 @@ test('半分沈んだ1段目は透明になり、転がしてきたダイスで�
   assert.equal(f.score - before, 2 * 2 * 2);
 });
 
-test('沈みかけの上のダイスは、透明になったとき自動で落ちて下を潰す。条件を満たせば予約チェイン(2倍)', () => {
+test('沈みかけの上のダイスは、透明になったとき自動で落ちて下を潰す。条件を満たせば予約チェイン(チェイン数+2)', () => {
   const f = emptyField();
   put(f, 0, 0, 2); const b = put(f, 1, 0, 2);
   f.settle(b, true);
@@ -191,7 +191,7 @@ test('沈みかけの上のダイスは、透明になったとき自動で落�
   assert.ok(!f.dice.has(b.id));
   assert.equal(f.levelOf(top), 0);
   assert.equal(top.state, 'sinking');
-  assert.equal(f.score - before, 2 * 2 * 2 * 2); // 目2 × リンク2 × 2チェイン × 2倍
+  assert.equal(f.score - before, 2 * 2 * 3); // 目2 × リンク2 × 3チェイン(1 + 2)
 });
 
 test('落ちたダイスが条件を満たさなければ、チェインにならずに残る', () => {
