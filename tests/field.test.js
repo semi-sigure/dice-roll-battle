@@ -150,7 +150,7 @@ test('ハッピーワン: 沈みかけに1をつなげると、足元以外の1�
   f.player.x = 2; f.player.z = 0;
   f.settle(one, true);
   assert.equal(one.state, 'idle'); // 足元の1は残る
-  for (const o of otherOnes) assert.equal(o.state, 'sinking');
+  for (const o of otherOnes) assert.equal(o.state, 'fading');
   assert.equal(f.score, 2 * 2 * 1 + 2);
 });
 

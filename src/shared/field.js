@@ -21,11 +21,13 @@ export const TIMING = {
   simul: 0.1, // ジャンプと方向をこの秒数以内に入れたら「同時入力」(ダイスごと1つ飛ばし)。それより後は「ジャンプ→横入力」(乗り上げ)
   throwFlight: 1.5, // 投げたダイスが着地するまでの時間(距離・高さに関係なく一定)
   lift: 0.18,
-  rise: 2.2, // せり上がりにかかる秒数
+  rise: 2.0, // せり上がりにかかる秒数(原作 120F)
   warn: 1.3, // 雷の予兆からせり上がり開始までの秒数
   dropWarn: 1.5, // 2段目に降ってくるダイスの予兆から落下開始までの秒数
   ghost: 0.3, // せり上がりのうち、透明(すり抜け・上に置ける)な割合
-  sink: 7.5, // 1段目で消えたダイスが沈みきるまでの秒数
+  sink: 8.0, // 1段目で消えたダイスが沈みきるまでの秒数(原作 480F。半分の4秒で透明になり、予約チェインが落ちる)
+  chainLift: 0.9, // チェインすると、つながっている1段目の沈みかけがこの秒数ぶん浮き上がる(原作 54F)
+  happy: 2.0, // ハッピーワンで消えた1が消滅するまでの秒数(原作 120F。沈まずに消える)
   fade: 5.0, // 2段目で消えたダイスが消えるまでの秒数(消えるまで上に乗れる)
   jumboSink: 15.0, // ジャンボダイス(2段分)が沈みきるまでの秒数
 };
@@ -138,6 +140,9 @@ function spin(o, k) {
   for (let i = 0; i < k; i++) o = { t: o.t, n: o.e, e: 7 - o.n };
   return o;
 }
+
+// 消えかけ(沈まずに消えるダイス)が消えるまでの秒数
+const fadeTime = (d) => (d.t === 1 ? TIMING.happy : TIMING.fade);
 
 const ACTIVE = (s) => s === 'sinking' || s === 'fading';
 
@@ -402,6 +407,7 @@ export class Board {
 
   doRoll(p, d, nx, nz, dirKey, swap = null) {
     const sp = this.speedOf(p);
+    const group = this.magnetGroup(d, dirKey, p.idx);
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
     if (from.base >= 0.99) this.overwrite(nx, nz); // 2段目に転がして、消えかけの2段目を上書き
@@ -411,45 +417,123 @@ export class Board {
     Object.assign(d, rollOrientation(d, dirKey));
     this.stack(nx, nz).push(d.id);
     d.anim = { type: 'roll', dir: dirKey, from, elapsed: 0, dur: TIMING.roll / sp, by: p.idx };
+    this.moveMagnets(group, dirKey, 'roll', TIMING.roll / sp, p.idx);
     this.startPlayerMove(p, nx, nz, TIMING.roll, d.id);
     return true;
   }
 
-  // 氷ダイスは、ぶつかるまで滑る(目は変わらない)
-  slideIce(p, d, dirKey, riding) {
+  // 転がる・滑る動きが終わった: 氷なら、ぶつかった先の氷へ動きを渡してから、消える判定をする
+  endAnim(d) {
+    const { by, hit } = d.anim;
+    d.anim = null;
+    if (hit) this.kickIce(d, hit, by);
+    this.settle(d, by);
+  }
+
+  // 氷ダイスが滑って止まるマス。rider: 乗っているプレイヤー(乗っているときは自分のフィールドの中だけ)
+  iceReach(d, dirKey, rider = null) {
     const dir = DIRS[dirKey];
     const upper = this.baseHeight(d) >= 0.99; // 2段目の氷は、1段目のダイスの上を滑る
-    let x = d.x, z = d.z, k = 0;
+    let x = d.x, z = d.z, k = 0, fell = false;
     for (;;) {
       const tx = x + dir.dx, tz = z + dir.dz;
       if (!this.inBounds(tx, tz) || this.hasGhost(tx, tz)) break;
-      if (riding && this.region(tx, tz) !== p.idx) break; // 乗っているときは自分のフィールドの中だけ
-      if (!riding && this.playerAt(tx, tz)) break;
+      if (rider && this.region(tx, tz) !== rider.idx) break;
+      if (!rider && this.playerAt(tx, tz)) break;
       const ts = this.clearAt(tx, tz) ? [] : this.stack(tx, tz);
       if (upper) {
-        if (ts.length === 0) { x = tx; z = tz; k++; break; } // 端から落ちて1段目になり、そこで止まる
+        if (ts.length === 0) { x = tx; z = tz; k++; fell = true; break; } // 端から落ちて1段目になり、そこで止まる
         const under = this.die(ts[0]);
         if (ts.length !== 1 || under.state !== 'idle' || under.anim || under.jumbo || under.kind === 'ghost' || under.h < 0.99 || this.dropWarned(tx, tz)) break;
       } else if (ts.length > 0) break;
       x = tx; z = tz; k++;
     }
-    if (k === 0) return false;
+    return { x, z, k, fell };
+  }
+
+  // 氷ダイスを滑らせる(目は変わらない)
+  launchIce(d, dirKey, to, by, sp = 1) {
+    const dir = DIRS[dirKey];
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
-    const sp = this.speedOf(p);
-    const dur = (0.12 + 0.09 * k) / sp;
+    const dur = (0.12 + 0.09 * to.k) / sp;
     this.removeFromCell(d);
-    for (let i = 1; i <= k; i++) this.crush(from.x + dir.dx * i, from.z + dir.dz * i);
-    d.x = x; d.z = z;
-    this.stack(x, z).push(d.id);
-    d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur, by: p.idx };
-    if (riding) {
-      p.action = { fromX: p.x, fromZ: p.z, fromY: this.topHeight(from.x, from.z) + 0, elapsed: 0, dur, ridingId: d.id };
-      p.x = x; p.z = z;
-    } else {
-      this.startPlayerMove(p, from.x, from.z, TIMING.push);
-    }
-    this.events.push({ type: 'iceSlide', x, z });
+    for (let i = 1; i <= to.k; i++) this.crush(from.x + dir.dx * i, from.z + dir.dz * i);
+    d.x = to.x; d.z = to.z;
+    this.stack(to.x, to.z).push(d.id);
+    d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur, by, hit: to.fell ? null : dirKey };
+    this.events.push({ type: 'iceSlide', x: to.x, z: to.z });
+    return dur;
+  }
+
+  // 滑ってきた氷 a がぶつかった先が同じ段の氷なら、a は止まり、その氷が同じ方向へ滑り出す
+  kickIce(a, dirKey, by) {
+    const dir = DIRS[dirKey];
+    const x = a.x + dir.dx, z = a.z + dir.dz;
+    if (!this.inBounds(x, z) || this.playerAt(x, z)) return false;
+    const o = this.topDie(x, z);
+    if (!o || o.kind !== 'ice' || o.state !== 'idle' || o.anim || this.levelOf(o) !== this.levelOf(a)) return false;
+    const to = this.iceReach(o, dirKey);
+    if (to.k === 0) return this.kickIce(o, dirKey, by); // すぐ隣も氷なら、さらにその先へ伝わる
+    this.launchIce(o, dirKey, to, by);
     return true;
+  }
+
+  // 氷ダイスは、ぶつかるまで滑る
+  slideIce(p, d, dirKey, riding) {
+    const to = this.iceReach(d, dirKey, riding ? p : null);
+    if (to.k === 0) {
+      if (riding || !this.kickIce(d, dirKey, p.idx)) return false;
+      this.startPlayerMove(p, p.x, p.z, TIMING.push);
+      return true;
+    }
+    const fromX = d.x, fromZ = d.z, fromY = this.topHeight(d.x, d.z);
+    const dur = this.launchIce(d, dirKey, to, p.idx, this.speedOf(p));
+    if (riding) {
+      p.action = { fromX: p.x, fromZ: p.z, fromY, elapsed: 0, dur, ridingId: d.id };
+      p.x = to.x; p.z = to.z;
+    } else {
+      this.startPlayerMove(p, fromX, fromZ, TIMING.push);
+    }
+    return true;
+  }
+
+  // 磁石ダイスを動かすとき、動く向きと垂直に隣り合う同じ段の磁石もくっついて動く。
+  // 動けない磁石(鉄にくっついている・行き先がふさがっている・人や別のダイスが乗っている)はその場に残り、そこでつながりが切れる
+  magnetGroup(d, dirKey, pi) {
+    if (d.kind !== 'magnet') return [];
+    const dir = DIRS[dirKey], lv = this.levelOf(d), out = [];
+    for (const s of [1, -1]) {
+      for (let k = 1; ; k++) {
+        const x = d.x + dir.dz * s * k, z = d.z + dir.dx * s * k;
+        if (!this.inBounds(x, z) || this.region(x, z) !== pi || this.playerAt(x, z)) break;
+        const o = this.topDie(x, z);
+        if (!o || o.kind !== 'magnet' || o.jumbo || o.state !== 'idle' || o.anim || o.h < 0.99 || this.levelOf(o) !== lv || this.isStuck(o)) break;
+        if (lv === 1 && this.die(this.stack(x, z)[0]).state !== 'idle') break;
+        const tx = x + dir.dx, tz = z + dir.dz;
+        if (!this.inBounds(tx, tz) || this.hasGhost(tx, tz) || this.playerAt(tx, tz)) break;
+        const ts = this.clearAt(tx, tz) ? [] : this.stack(tx, tz);
+        if (ts.length) {
+          const u = this.die(ts[0]);
+          if (lv === 0 || ts.length !== 1 || u.state !== 'idle' || u.anim || u.jumbo || u.h < 0.99 || u.kind === 'ghost' || this.dropWarned(tx, tz)) break;
+        }
+        out.push(o);
+      }
+    }
+    return out;
+  }
+
+  // くっついた磁石を、動かしたダイスと同じ動き(転がる・滑る)で動かす
+  moveMagnets(group, dirKey, type, dur, by) {
+    const dir = DIRS[dirKey];
+    for (const o of group) {
+      const from = { x: o.x, z: o.z, t: o.t, n: o.n, e: o.e, base: this.baseHeight(o) };
+      this.removeFromCell(o);
+      o.x += dir.dx; o.z += dir.dz;
+      this.crush(o.x, o.z);
+      if (type === 'roll') Object.assign(o, rollOrientation(o, dirKey));
+      this.stack(o.x, o.z).push(o.id);
+      o.anim = { type, dir: dirKey, from, elapsed: 0, dur, by };
+    }
   }
 
   // 押す。床からは1段目のダイスを、1段目のダイスの上からは隣の2段目のダイスを押せる
@@ -479,6 +563,7 @@ export class Board {
       } else if ((ts.length !== 0 && !this.clearAt(tx, tz)) || this.hasGhost(tx, tz)) return false;
     } else if (ts.length === 1 && this.die(ts[0]).kind === 'ghost' && this.die(ts[0]).state === 'idle' && !this.die(ts[0]).anim) swap = this.die(ts[0]);
     else if (ts.length > 0 && !this.clearAt(tx, tz)) return false;
+    const group = this.magnetGroup(d, dirKey, p.idx);
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
     if (ow) this.overwrite(tx, tz);
@@ -487,6 +572,7 @@ export class Board {
     d.x = tx; d.z = tz;
     this.stack(tx, tz).push(d.id);
     d.anim = { type: 'slide', dir: dirKey, from, elapsed: 0, dur: TIMING.push / this.speedOf(p), by: p.idx };
+    this.moveMagnets(group, dirKey, 'slide', TIMING.push / this.speedOf(p), p.idx);
     this.startPlayerMove(p, swap ? p.x : x, swap ? p.z : z, TIMING.push);
     return true;
   }
@@ -832,11 +918,7 @@ export class Board {
       if (!this.dice.has(d.id)) continue;
       if (d.anim) {
         d.anim.elapsed += dt;
-        if (d.anim.elapsed >= d.anim.dur) {
-          const by = d.anim.by;
-          d.anim = null;
-          this.settle(d, by);
-        }
+        if (d.anim.elapsed >= d.anim.dur) this.endAnim(d);
       }
       switch (d.state) {
         case 'ghost':
@@ -862,8 +944,8 @@ export class Board {
           break;
         }
         case 'fading':
-          d.fade -= dt / (d.jumbo ? TIMING.jumboFade : TIMING.fade);
-          if (d.fade <= 0) this.removeDie(d);
+          d.fade -= dt / fadeTime(d);
+          if (d.fade <= 0) { if (this.levelOf(d) === 0) this.finishSink(d); else this.removeDie(d); }
           break;
         case 'falling':
           this.updateFalling(d, dt);
@@ -1277,7 +1359,7 @@ export class Board {
       this.events.push({ type: 'jumboVanish', player: owner, v: o.t });
       // 消した人の次のプレイヤーへ、1つ大きい目のジャンボ(6を消したら2に戻る)
       this.sendJumbo(owner, o.t >= 6 ? 2 : o.t + 1);
-    } else if (this.levelOf(o) === 0) {
+    } else if (this.levelOf(o) === 0 && o.t !== 1) { // 1(ハッピーワン)は沈まずに消える
       o.state = 'sinking'; o.h = 1;
     } else {
       o.state = 'fading'; o.fade = 1;
@@ -1311,6 +1393,8 @@ export class Board {
       const chain = Math.max(...active.map((o) => o.chain)) + (reserve ? 2 : 1);
       for (const o of fresh) this.vanish(o, chain, owner);
       const snatch = active.some((o) => o.owner != null && o.owner !== owner);
+      // つながっている1段目の沈みかけは、少し浮き上がる(2段目の消えかけは1個ずつ別に数えるので変えない)
+      for (const o of active) if (o.state === 'sinking' && !o.jumbo) o.h = Math.min(1, o.h + TIMING.chainLift / TIMING.sink);
       for (const o of active) o.owner = owner; // チェインの所有権が移る(スナッチの判定は、移ったその1回だけ)
       this.addScore(owner, d.t, links, chain, fresh.length, snatch);
       this.events.push({ type: 'chain', x: d.x, z: d.z, chain, value: d.t, player: owner, snatch });
@@ -1414,12 +1498,10 @@ export class Board {
   simMove(pi, act) {
     if (!this.doAct(pi, act)) return false;
     this.players[pi].action = null;
-    for (const d of this.dice.values()) {
-      if (d.anim) {
-        const by = d.anim.by;
-        d.anim = null;
-        this.settle(d, by);
-      }
+    for (let i = 0; i < 20; i++) { // 氷がぶつかって次の氷が動き出すこともあるので、止まるまで繰り返す
+      const moving = [...this.dice.values()].filter((d) => d.anim);
+      if (!moving.length) break;
+      for (const d of moving) if (d.anim) this.endAnim(d);
     }
     // 投げたダイスは、すぐ着地させる
     for (const d of [...this.dice.values()]) {
@@ -1519,7 +1601,7 @@ export class Board {
       if (d.anim) d.anim.elapsed = Math.min(d.anim.dur, d.anim.elapsed + dt);
       if (d.state === 'rising' || d.state === 'ghost') d.h = Math.min(1, d.h + dt / TIMING.rise);
       else if (d.state === 'sinking') d.h = Math.max(0, d.h - dt / (d.jumbo ? TIMING.jumboSink : TIMING.sink));
-      else if (d.state === 'fading') d.fade = Math.max(0, d.fade - dt / (d.jumbo ? TIMING.jumboFade : TIMING.fade));
+      else if (d.state === 'fading') d.fade = Math.max(0, d.fade - dt / fadeTime(d));
       else if (d.state === 'falling' && d.flight) d.flight.t = Math.min(d.flight.dur, d.flight.t + dt);
       else if (d.state === 'falling') { d.vy += GRAVITY * dt; if (d.slow) d.vy = Math.min(d.vy, fallCap(d)); d.y = Math.max(d.jumbo ? 0 : this.topHeight(d.x, d.z), d.y - d.vy * dt); }
     }

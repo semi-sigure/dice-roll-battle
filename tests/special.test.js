@@ -466,7 +466,7 @@ test('ダイスの上でその場ジャンプ: 1が沈みかけのダイスの�
   place(b, 0, 2, 0);
   assert.ok(b.jump(0, null));
   run(b, 0.6);
-  assert.equal(other.state, 'sinking');
+  assert.equal(other.state, 'fading');
   assert.equal(one.state, 'idle'); // 足もとの1は残る
 });
 
@@ -849,6 +849,69 @@ test('スナップショットに特殊ダイス・持っているダイス・�
   assert.equal(c.players[0].carry, d.id);
   assert.equal(c.players[1].stun, 2);
   assert.equal(c.players[0].type, 'ghost');
+});
+
+test('氷ダイス: 氷にぶつかると止まり、ぶつかられた氷が同じ方向へ滑り出す', () => {
+  const b = vs();
+  const a = put(b, 1, 1, 4, 'ice'), c = put(b, 4, 1, 5, 'ice');
+  place(b, 0, 0, 1);
+  assert.ok(b.move(0, 'E'));
+  run(b, 2);
+  assert.equal(a.x, 3); assert.equal(c.x, 11); // c は端まで
+  assert.equal(a.t, 4); assert.equal(c.t, 5);
+  // 隣り合っている氷を押すと、手前は動かず奥だけが滑る
+  const e = vs();
+  const f = put(e, 1, 1, 4, 'ice'), g = put(e, 2, 1, 5, 'ice');
+  place(e, 0, 0, 1);
+  assert.ok(e.move(0, 'E')); run(e, 2);
+  assert.equal(f.x, 1); assert.equal(g.x, 11); assert.equal(e.players[0].x, 0);
+});
+
+test('磁石ダイス: 動く向きと垂直に隣り合う磁石も、いっしょに転がる・滑る', () => {
+  for (const ride of [true, false]) {
+    const b = vs();
+    const m = [0, 1, 2].map((z) => put(b, 2, z, 4, 'magnet'));
+    const far = put(b, 1, 0, 4, 'magnet'); // 動く向きの後ろの磁石はくっつかない
+    place(b, 0, ride ? 2 : 1, 1);
+    const want = ride ? rollOrientation(m[0], 'E').t : 4;
+    assert.ok(b.move(0, 'E')); run(b, 1);
+    assert.deepEqual(m.map((d) => d.x), [3, 3, 3]);
+    assert.ok(m.every((d) => d.t === want));
+    assert.equal(far.x, 1);
+  }
+});
+
+test('磁石ダイス: 動けない磁石(鉄にくっついている)はその場に残る', () => {
+  const b = vs();
+  const m = put(b, 2, 1, 4, 'magnet'), stuck = put(b, 2, 2, 4, 'magnet');
+  put(b, 2, 3, 5, 'iron');
+  place(b, 0, 1, 1);
+  assert.ok(b.move(0, 'E')); run(b, 1);
+  assert.equal(m.x, 3); assert.equal(stuck.x, 2);
+});
+
+test('チェインすると、つながっている1段目の沈みかけが0.9秒ぶん浮き上がる', () => {
+  const b = vs();
+  for (let i = 0; i < 3; i++) put(b, i, 0, 3);
+  b.settle(b.die(b.stack(2, 0)[0]), 0);
+  run(b, 2);
+  const s = b.die(b.stack(2, 0)[0]);
+  assert.ok(Math.abs(s.h - 0.75) < 0.01);
+  b.settle(put(b, 3, 0, 3), 0);
+  assert.ok(Math.abs(s.h - (0.75 + 0.9 / 8)) < 0.01);
+});
+
+test('ハッピーワンの1は、沈まずに2秒で消える。上に乗っていたダイスは床に降りる', () => {
+  const b = vs();
+  const k = put(b, 0, 0, 5); k.state = 'sinking'; k.h = 0.9; k.chain = 1; k.owner = 0;
+  const one = put(b, 1, 0, 1), other = put(b, 4, 2, 1), top = put(b, 4, 2, 6);
+  b.settle(one, 0);
+  assert.equal(one.state, 'fading'); assert.equal(other.state, 'fading');
+  run(b, 1.9);
+  assert.equal(b.topHeight(1, 0), 1);
+  run(b, 0.2);
+  assert.ok(!b.dice.has(one.id) && !b.dice.has(other.id));
+  assert.equal(b.levelOf(top), 0);
 });
 
 console.log(`\n${passed} tests passed`);
