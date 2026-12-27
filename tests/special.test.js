@@ -934,4 +934,24 @@ test('踏みつぶしたダイス1個ごとに、だれが消したものでも�
   assert.deepEqual(b.events.filter((e) => e.type === 'sendOne').map((e) => [e.from, e.to]), [[0, 1]]);
 });
 
+test('沈みきったぶんのダイスは、1段目が空いていれば地面から生え、ふさがっていれば上から降る', () => {
+  const b = vs();
+  b.sendOne(0);
+  assert.equal(b.ojama[1].length, 0);
+  assert.equal(b.warnings.filter((w) => b.region(w.x, w.z) === 1).length, 1);
+  const c = vs();
+  for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) put(c, x, z, 6);
+  c.sendOne(0); c.sendOne(0);
+  assert.deepEqual(c.incoming(1).list.map((o) => o[2]), [1, 1]); // 1個ずつ別の列
+  assert.equal(c.warnings.length, 0);
+});
+
+test('列の一部しか降らせる場所がなければ、残りは同じ列のまま持ち越す', () => {
+  const b = vs(); b.checkLose = () => {};
+  for (let z = 0; z < 4; z++) for (let x = 6; x < 12; x++) { put(b, x, z, 6); if (x !== 9 || z !== 2) put(b, x, z, 6); }
+  b.sendAttack(0, 3, 9); b.sendAttack(0, 5, 60);
+  run(b, 3);
+  assert.deepEqual(b.incoming(1).list.map((o) => o[2]), [1, 0, 1]);
+});
+
 console.log(`\n${passed} tests passed`);

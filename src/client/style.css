@@ -129,6 +129,7 @@ button.mcard:disabled { opacity: 0.45; cursor: default; }
 
 /* おじゃまダイスの一覧(降る順) */
 .corner .fc img.od { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #00000066; }
+span.ocol { display: inline-flex; flex-direction: column; gap: 2px; vertical-align: top; }
 #myOjama { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: 330px; display: flex; flex-wrap: wrap; gap: 3px; padding: 6px 8px; background: rgba(10, 8, 30, 0.72); border-radius: 10px; border: 1px solid #ffffff33; }
 #myOjama.hidden { display: none; }
 #myOjama img.od { width: 26px; height: 26px; border-radius: 5px; border: 1px solid #00000088; }

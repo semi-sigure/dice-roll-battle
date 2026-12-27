@@ -35,8 +35,9 @@ export const TIMING = {
 // ジャンボダイスのリンク数: 半分以上残っていれば8個分、半分以上沈むと4個分
 export const JUMBO_LINKS = { full: 8, half: 4 };
 
-// おじゃまダイス: 送る個数と種類は attack.js の表で決まる。相手の一覧に並び、waveInterval 秒ごとに先頭から perWave 個ずつ降る
-export const ATTACK = { perWave: 3, waveInterval: 3.0, firstDelay: 1.0 };
+// おじゃまダイス: 送る個数と種類は attack.js の表で決まる。相手の一覧に「列」(攻撃1回ぶん = 1〜3個)で並び、waveInterval 秒ごとに先頭の1列が降る
+// 1.0秒は、原作のプレイ動画(ぼうけんモード)の予告ダイスの動きを測った値
+export const ATTACK = { waveInterval: 1.0 };
 
 // タイプ(原作のキャラの能力に合わせた5種類)
 export const TYPES = {
@@ -57,7 +58,7 @@ const DROP_HEIGHT = 8;
 const BOUNCE_HEIGHT = 2; // 持ち上げているダイスに当たる高さ(足もとから)
 const GRAVITY = 28;
 const SLOW_FALL = 4; // 2段目に自動で降ってくるダイスの落ちる速さ(上限)
-const OJAMA_FALL = 3; // 攻撃で降ってくるおじゃまダイスの落ちる速さ(上限)
+const OJAMA_FALL = 6.5; // 攻撃で降ってくるおじゃまダイスの落ちる速さ(一定。原作のプレイ動画で、1秒にダイス約6.5個ぶん)
 // ゆっくり落ちるダイスの速さの上限(slow は数値ならその速さ、true なら2段目の自動落下の速さ)
 const fallCap = (d) => (typeof d.slow === 'number' ? d.slow : SLOW_FALL);
 
@@ -171,7 +172,7 @@ export class Board {
       type: TYPES[types[i]] ? types[i] : 'allround', dir: 'S', stun: 0, carry: null,
     }));
     this.ojama = this.players.map(() => []); // プレイヤーごとの、降ってくる予定のおじゃまダイス(順番どおり) {t, n, e, kind}
-    this.ojamaTimer = this.players.map(() => 0);
+    this.ojamaTimer = this.players.map(() => ATTACK.waveInterval);
 
     this.regions.forEach((r, i) => {
       for (let k = 0; k < initialDice; k++) {
@@ -968,16 +969,19 @@ export class Board {
       if (a.jumbo) this.dropJumbo(a.to, a.jumbo);
       else this.dropDie(a.to, a);
     }
-    // おじゃまダイス: 一覧の先頭から、一度に3個まで順番に降らせる
+    // おじゃまダイス: 一定の間隔で、一覧の先頭の1列(1〜3個)を降らせる。
+    // 場所が足りなければ上から順に降らせ、残りは同じ列のまま次の回に持ち越す
     this.ojama.forEach((q, pi) => {
-      if (!q.length) return;
       if (!this.players[pi].alive) { q.length = 0; return; }
       this.ojamaTimer[pi] -= dt;
       if (this.ojamaTimer[pi] > 0) return;
-      // 降らせる場所がないものは一覧に残し、次の回に持ち越す
-      const wave = q.splice(0, ATTACK.perWave);
-      q.unshift(...wave.filter((o) => !this.dropDie(pi, o)));
-      this.ojamaTimer[pi] = ATTACK.waveInterval;
+      this.ojamaTimer[pi] += ATTACK.waveInterval;
+      while (q.length) {
+        const col = q[0].col;
+        if (!this.dropDie(pi, q[0])) break;
+        q.shift();
+        if (!q.length || q[0].col !== col) break;
+      }
     });
 
     this.checkLose();
@@ -1136,24 +1140,32 @@ export class Board {
     if (n <= 0 || to < 0) return;
     const kind = TYPES[p.type]?.dice ?? null;
     const q = this.ojama[to];
-    if (!q.length) this.ojamaTimer[to] = ATTACK.firstDelay;
+    const col = this.nextCol = (this.nextCol ?? 0) + 1;
     for (let i = 0; i < n; i++) {
       // 目は送った時点で決まる: 1〜消した目のどれか
       const o = spin(orientationWithTop(1 + Math.floor(this.rng() * value)), Math.floor(this.rng() * 4));
-      q.push({ ...o, kind: i >= normal ? kind : null });
+      q.push({ ...o, kind: i >= normal ? kind : null, col });
     }
     this.events.push({ type: 'attack', from: pi, to, n, kind, special });
   }
 
-  // 沈みきった・踏みつぶしたダイス1個ごとに、狙う相手へ普通のダイスを1個送る(原作のバーサスモード「ダイス生成ルール」)
+  // 沈みきった・踏みつぶしたダイス1個ごとに、狙う相手へ普通のダイスを1個送る(原作「バーサスモード」のダイス生成ルール)
   sendOne(pi) {
     if (pi == null || pi < 0 || this.players.length < 2) return;
     const to = this.nextAlive(pi);
     if (to < 0) return;
-    const q = this.ojama[to];
-    if (!q.length) this.ojamaTimer[to] = ATTACK.firstDelay;
-    q.push({ ...randomOrientation(this.rng), kind: null });
-    this.events.push({ type: 'sendOne', from: pi, to });
+    // 出る場所を1マス決め、1段目が空いていれば雷のあと地面から生える。ふさがっていれば、一覧に1個で1列として並んで上から降る
+    const r = this.regions[to];
+    const x = r.x0 + Math.floor(this.rng() * r.w), z = r.z0 + Math.floor(this.rng() * r.d);
+    const free = !this.stack(x, z).length && !this.hasGhost(x, z) && !this.playerAt(x, z) && !this.warnings.some((w) => w.x === x && w.z === z);
+    if (free) {
+      this.warnings.push({ x, z, t: TIMING.warn });
+      this.events.push({ type: 'warn', x, z, region: to });
+    } else {
+      const col = this.nextCol = (this.nextCol ?? 0) + 1;
+      this.ojama[to].push({ ...randomOrientation(this.rng), kind: null, col });
+    }
+    this.events.push({ type: 'sendOne', from: pi, to, ground: free });
   }
 
   // ジャンボダイスがマップ上にあるか(消えかけているものは数えない)。落下待ちも数える
@@ -1188,20 +1200,26 @@ export class Board {
     return n < 2;
   }
 
+  fallingAt(x, z) {
+    for (const d of this.dice.values()) if (d.state === 'falling' && !d.jumbo && d.x === x && d.z === z) return true;
+    return false;
+  }
+
   // o: 降らせるダイス({t, n, e, kind})。目が決まっていなければランダム。場所がなければ false
   dropDie(ri, o0 = null) {
     const kind = o0?.kind ?? null;
     const r = this.regions[ri];
-    const spots = [];
-    for (let z = r.z0; z < r.z0 + r.d; z++)
-      for (let x = r.x0; x < r.x0 + r.w; x++) {
-        if (this.canDropAt(x, z)) spots.push({ x, z });
+    // 落ちるマスは、左の列から右の列へ、列の中は奥から手前へ順に見て、最初に空いているところ(原作の並び)
+    let c = null;
+    for (let x = r.x0; x < r.x0 + r.w && !c; x++)
+      for (let z = r.z0; z < r.z0 + r.d; z++) {
+        if (!this.canDropAt(x, z) || this.fallingAt(x, z)) continue; // 落下中のものがあるマスは避ける
+        c = { x, z };
+        break;
       }
-    if (!spots.length) return false;
-    const c = spots[Math.floor(this.rng() * spots.length)];
+    if (!c) return false;
     const o = o0?.t ? { t: o0.t, n: o0.n, e: o0.e } : randomOrientation(this.rng);
-    // おじゃまダイスは、ゆっくり降ってくる
-    const d = { id: this.nextId++, x: c.x, z: c.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT + this.rng() * 2, vy: 0, chain: 0, owner: null, anim: null, slow: OJAMA_FALL };
+    const d = { id: this.nextId++, x: c.x, z: c.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT, vy: OJAMA_FALL, chain: 0, owner: null, anim: null, slow: OJAMA_FALL };
     if (kind) d.kind = kind;
     this.dice.set(d.id, d);
     return true;
@@ -1533,10 +1551,10 @@ export class Board {
   }
 
   // そのプレイヤーに降ってくる予定の攻撃(予告): 普通のダイスの数、特殊ダイスの種類ごとの数、ジャンボの目
-  // list: 降る順の [目, 種類] の一覧
+  // list: 降る順の [目, 種類, 列の先頭なら1] の一覧
   incoming(pi) {
     if (this.remote) return this.players[pi]?.incoming || { list: [], jumbo: 0 }; // 通信で受け取った盤面
-    const out = { list: (this.ojama?.[pi] || []).map((o) => [o.t, o.kind || 0]), jumbo: 0 };
+    const out = { list: (this.ojama?.[pi] || []).map((o, i, q) => [o.t, o.kind || 0, i === 0 || q[i - 1].col !== o.col ? 1 : 0]), jumbo: 0 };
     for (const a of this.pending) if (a.to === pi && a.jumbo) out.jumbo = a.jumbo;
     return out;
   }

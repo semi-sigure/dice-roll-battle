@@ -114,7 +114,7 @@ test('消すたびに攻撃表を引き、時計回りで次の人へダイス�
   b.settle(b.die(b.stack(2, 2)[0]), 0);
   assert.equal(b.ojama[1].length, 3); // 次の人(プレイヤー1)の一覧に並ぶ
   assert.ok(b.ojama[1].every((o) => o.t >= 1 && o.t <= 3)); // 目は消した目以下
-  run(b, 6); // おじゃまダイスはゆっくり降ってくる
+  run(b, 6); // おじゃまダイスが降ってくる
   const inRegion1 = [...b.dice.values()].filter((d) => b.region(d.x, d.z) === 1 && d.state === 'idle');
   assert.equal(inRegion1.length, 3);
 });
@@ -338,23 +338,22 @@ test('消えかけのダイスの上には、攻撃も自動の2段目も降っ�
   c.settle(e, 0);
   assert.equal(d.state, 'sinking');
   run(c, 3);
-  assert.ok(![...c.dice.values()].some((o) => o.state === 'falling' && o.auto)); // 攻撃のおじゃまダイスは別(ゆっくり降ってくる)
+  assert.ok(![...c.dice.values()].some((o) => o.state === 'falling' && o.auto)); // 攻撃のおじゃまダイスは別
   assert.equal(c.stack(2, 2).length <= 1, true);
 });
 
-test('おじゃまダイスは一覧に並び、先頭から一度に3個まで順番に降る', () => {
+test('おじゃまダイスは攻撃1回ぶんが1列になり、1秒ごとに先頭の1列だけ降る', () => {
   const b = vs();
-  for (let i = 0; i < 7; i++) b.sendAttack(0, 5, 60); // 5をCS 60 → 1個ずつ
-  assert.equal(b.ojama[1].length, 7);
-  const list = b.incoming(1).list.map((o) => o[0]);
-  assert.equal(list.length, 7);
+  b.sendAttack(0, 3, 9); b.sendAttack(0, 5, 60); b.sendAttack(0, 3, 24); // 3個・1個・2個
+  assert.deepEqual(b.incoming(1).list.map((o) => o[2]), [1, 0, 0, 1, 1, 0]);
   const first = b.ojama[1].slice(0, 3).map((o) => o.t);
-  run(b, ATTACK.firstDelay + 0.05);
-  assert.equal(b.ojama[1].length, 4); // 3個降り始めた
-  const falling = [...b.dice.values()].filter((d) => d.state === 'falling').map((d) => d.t);
-  assert.deepEqual(falling.sort(), first.sort()); // 一覧に出ていた目のまま降る
+  run(b, ATTACK.waveInterval + 0.05);
+  assert.equal(b.ojama[1].length, 3);
+  const falling = [...b.dice.values()].filter((d) => d.state === 'falling');
+  assert.deepEqual(falling.map((d) => d.t), first); // 一覧に出ていた目のまま降る
+  assert.deepEqual(falling.map((d) => [d.x, d.z]), [0, 1, 2].map((k) => [b.regions[1].x0, b.regions[1].z0 + k])); // 左の列の奥から順
   run(b, ATTACK.waveInterval);
-  assert.equal(b.ojama[1].length, 1);
+  assert.equal(b.ojama[1].length, 2);
   run(b, ATTACK.waveInterval);
   assert.equal(b.ojama[1].length, 0);
 });

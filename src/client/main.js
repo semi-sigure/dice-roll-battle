@@ -637,11 +637,17 @@ function forecastHtml(inc, max = 14) {
   let html = '';
   if (inc.jumbo) html += `<i class="jumbo">${inc.jumbo}</i>`;
   const list = inc.list || [];
-  for (const [v, k] of list.slice(0, max)) html += `<img class="od" src="${faceIcon(v, k || null)}" alt="${v}">`;
+  // 攻撃1回ぶん(1〜3個)を縦1列にまとめる。左の列から順に降る
+  const cols = [];
+  for (const [v, k, head] of list.slice(0, max)) {
+    if (head || !cols.length) cols.push('');
+    cols[cols.length - 1] += `<img class="od" src="${faceIcon(v, k || null)}" alt="${v}">`;
+  }
+  html += cols.map((c) => `<span class="ocol">${c}</span>`).join('');
   if (list.length > max) html += `<span class="none">+${list.length - max}</span>`;
   return html || '<span class="none">予告なし</span>';
 }
-// 自分に降ってくるおじゃまダイスの一覧(画面の上の真ん中に大きく。左上から順に降る)
+// 自分に降ってくるおじゃまダイスの一覧(画面の上の真ん中に大きく。左の列から順に降る)
 let myOjamaKey = '';
 function updateMyOjama(board, vs) {
   let el = $('myOjama');
