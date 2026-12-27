@@ -77,11 +77,23 @@ const fallCap = (d) => (typeof d.slow === 'number' ? d.slow : SLOW_FALL);
 //        BBBB
 //        BBBB
 const PINWHEEL = [
-  { x0: 6, z0: 2, w: VS_W, d: VS_D },
-  { x0: 6, z0: 6, w: VS_D, d: VS_W },
-  { x0: 0, z0: 6, w: VS_W, d: VS_D },
-  { x0: 2, z0: 0, w: VS_D, d: VS_W },
+  { x0: 6, z0: 2, w: VS_W, d: VS_D, rot: 0 },
+  { x0: 6, z0: 6, w: VS_D, d: VS_W, rot: 1 },
+  { x0: 0, z0: 6, w: VS_W, d: VS_D, rot: 2 },
+  { x0: 2, z0: 0, w: VS_D, d: VS_W, rot: 3 },
 ];
+// フィールドの中の位置(u = 長い辺, v = 短い辺)を盤面のマスにする。同じ (u, v) は、盤の中心のまわりに90度ずつ回した位置になる
+export function localCell(r, u, v) {
+  switch (r.rot ?? 0) {
+    case 1: return { x: r.x0 + r.w - 1 - v, z: r.z0 + u };
+    case 2: return { x: r.x0 + r.w - 1 - u, z: r.z0 + r.d - 1 - v };
+    case 3: return { x: r.x0 + v, z: r.z0 + r.d - 1 - u };
+  }
+  return { x: r.x0 + u, z: r.z0 + v };
+}
+// 対戦で自然に出るダイスのうち「個数依存」: 1段目の消えていないダイスが minDice 個未満で、空きマスが minEmpty 以上なら、地面から count 個生える
+// 10個未満は原作のページの記述。minEmpty・count・interval(調べる間隔)は記載がないので仮の値
+export const REFILL = { minDice: 10, minEmpty: 8, count: 3, interval: 5 };
 // 人数分を取り出し、左上に寄せる(2〜3人のときに余白が出ないように)
 export function vsRegions(n) {
   const rs = PINWHEEL.slice(0, n);
@@ -153,6 +165,8 @@ export class Board {
     this.width = width;
     this.depth = depth;
     this.regions = regions.map((r) => ({ ...r, spawnTimer: 0, dropTimer: 0 }));
+    this.autoTimer = 5; // 対戦の自然発生(全員共通)
+    this.refillTimer = REFILL.interval;
     this.loseRule = loseRule; // 'two' = 2段目まで埋まったら脱落、'floor' = 1段目が埋まったら終わり(練習)
     this.cells = Array.from({ length: width * depth }, () => []);
     this.regionOf = new Int8Array(width * depth).fill(-1);
@@ -285,8 +299,7 @@ export class Board {
     return empty[Math.floor(this.rng() * empty.length)];
   }
 
-  addGhost(x, z) {
-    const o = randomOrientation(this.rng);
+  addGhost(x, z, o = randomOrientation(this.rng)) {
     const d = { id: this.nextId++, x, z, ...o, state: 'ghost', h: 0, chain: 0, owner: null, anim: null };
     this.dice.set(d.id, d);
     return d;
@@ -1000,8 +1013,59 @@ export class Board {
     return 10.0 - 5.0 * k;
   }
 
+  // ダイスを1個、(x, z) に発生させる。1段目が空いていれば雷のあと地面から生え(true)、
+  // ふさがっていれば、おじゃまダイスの一覧に1個で1列として並び、上から降る(false)
+  generateAt(ri, x, z, o) {
+    if (!this.stack(x, z).length && !this.hasGhost(x, z) && !this.warnings.some((w) => w.x === x && w.z === z)) {
+      this.warnings.push({ x, z, t: TIMING.warn, o });
+      this.events.push({ type: 'warn', x, z, region: ri });
+      return true;
+    }
+    const col = this.nextCol = (this.nextCol ?? 0) + 1;
+    this.ojama[ri].push({ ...o, kind: null, col });
+    return false;
+  }
+
+  // 対戦の自然発生(原作「バーサスモード」のダイス生成ルール)
+  updateVsSpawns(dt) {
+    // 時間経過: 一定時間ごとに、全員のフィールドの対称な位置へ同じ目を1個ずつ
+    this.autoTimer -= dt;
+    if (this.autoTimer <= 0) {
+      this.autoTimer += this.spawnInterval();
+      const r0 = this.regions[0];
+      const u = Math.floor(this.rng() * Math.max(r0.w, r0.d)), v = Math.floor(this.rng() * Math.min(r0.w, r0.d));
+      const o = randomOrientation(this.rng);
+      this.regions.forEach((r, i) => {
+        if (!this.players[i].alive) return;
+        const c = localCell(r, u, v);
+        this.generateAt(i, c.x, c.z, { ...o });
+      });
+    }
+    // 個数依存: 1段目のダイスが少なければ、地面から数個生える
+    this.refillTimer -= dt;
+    if (this.refillTimer <= 0) {
+      this.refillTimer += REFILL.interval;
+      this.regions.forEach((r, i) => {
+        if (!this.players[i].alive) return;
+        let dice = 0, empty = 0;
+        for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) {
+          const s = this.stack(x, z);
+          if (s.length) { if (!ACTIVE(this.die(s[0]).state)) dice++; }
+          else if (this.hasGhost(x, z) || this.warnings.some((w) => w.x === x && w.z === z)) dice++; // これから生えるぶん
+          else empty++;
+        }
+        if (dice >= REFILL.minDice || empty < REFILL.minEmpty) return;
+        for (let k = 0; k < REFILL.count; k++) {
+          const c = this.randomEmptyCell(i);
+          if (c) this.generateAt(i, c.x, c.z, randomOrientation(this.rng));
+        }
+      });
+    }
+  }
+
   updateSpawns(dt) {
-    this.regions.forEach((r, i) => {
+    if (this.players.length > 1) this.updateVsSpawns(dt);
+    else this.regions.forEach((r, i) => {
       if (!this.players[i].alive) return;
       // 2段目への自動落下: 1段だけのダイスの上に予兆を出す
       r.dropTimer -= dt;
@@ -1036,7 +1100,7 @@ export class Board {
         continue;
       }
       if (this.stack(w.x, w.z).length === 0 && !this.hasGhost(w.x, w.z)) {
-        this.addGhost(w.x, w.z);
+        this.addGhost(w.x, w.z, w.o);
         this.events.push({ type: 'strike', x: w.x, z: w.z, region: this.region(w.x, w.z) });
       }
     }
@@ -1157,17 +1221,8 @@ export class Board {
     if (pi == null || pi < 0 || this.players.length < 2) return;
     const to = this.nextAlive(pi);
     if (to < 0) return;
-    // 出る場所を1マス決め、1段目が空いていれば雷のあと地面から生える。ふさがっていれば、一覧に1個で1列として並んで上から降る
     const r = this.regions[to];
-    const x = r.x0 + Math.floor(this.rng() * r.w), z = r.z0 + Math.floor(this.rng() * r.d);
-    const free = !this.stack(x, z).length && !this.hasGhost(x, z) && !this.playerAt(x, z) && !this.warnings.some((w) => w.x === x && w.z === z);
-    if (free) {
-      this.warnings.push({ x, z, t: TIMING.warn });
-      this.events.push({ type: 'warn', x, z, region: to });
-    } else {
-      const col = this.nextCol = (this.nextCol ?? 0) + 1;
-      this.ojama[to].push({ ...randomOrientation(this.rng), kind: null, col });
-    }
+    const free = this.generateAt(to, r.x0 + Math.floor(this.rng() * r.w), r.z0 + Math.floor(this.rng() * r.d), randomOrientation(this.rng));
     this.events.push({ type: 'sendOne', from: pi, to, ground: free });
   }
 

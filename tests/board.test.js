@@ -1,6 +1,6 @@
 // node tests/board.test.js — 対戦用の盤面のテスト
 import assert from 'node:assert/strict';
-import { Board, vsRegions, vsSize, TIMING, ATTACK, rollOrientation } from '../src/shared/field.js';
+import { Board, vsRegions, vsSize, localCell, REFILL, TIMING, ATTACK, rollOrientation } from '../src/shared/field.js';
 
 let passed = 0;
 function test(name, fn) { fn(); passed++; console.log('ok -', name); }
@@ -10,6 +10,7 @@ const GRID = [{ x0: 0, z0: 0, w: 6, d: 4 }, { x0: 6, z0: 0, w: 6, d: 4 }, { x0: 
 function vs(n = 4) {
   const b = new Board({ seed: 5, width: 12, depth: n > 2 ? 8 : 4, regions: GRID.slice(0, n), initialDice: 0 });
   for (const r of b.regions) { r.spawnTimer = 9999; r.dropTimer = 9999; }
+  b.autoTimer = 9999; b.refillTimer = 9999;
   b.spawnInterval = () => 9999;
   // テストの邪魔にならないよう、各プレイヤーを外側の角に置く
   [[0, 3], [11, 3], [11, 7], [0, 7]].slice(0, n).forEach(([x, z], i) => { b.players[i].x = x; b.players[i].z = z; });
@@ -374,6 +375,35 @@ test('チェインも、消えかけを含めて目の数以上つながって�
   c.settle(n2, 0);
   assert.equal(n2.state, 'sinking'); // 合計4個になればチェイン
   assert.equal(n.state, 'sinking');
+});
+
+test('対戦の自然発生: 全員の対称な位置に同じ目が出る。1段目がふさがっている人には上から降る', () => {
+  const rs = vsRegions(4);
+  for (const r of rs) { // 位置の変換は、各フィールドの全マスを1回ずつ通る
+    const seen = new Set();
+    for (let u = 0; u < 6; u++) for (let v = 0; v < 4; v++) { const c = localCell(r, u, v); assert.ok(c.x >= r.x0 && c.x < r.x0 + r.w && c.z >= r.z0 && c.z < r.z0 + r.d); seen.add(c.x + ',' + c.z); }
+    assert.equal(seen.size, 24);
+  }
+  for (let i = 0; i < 4; i++) { const a = localCell(rs[i], 1, 2), n = localCell(rs[(i + 1) % 4], 1, 2); assert.deepEqual([n.x, n.z], [11 - a.z, a.x]); } // 90度回した位置
+  const b = new Board({ seed: 1, ...vsSize(4), regions: rs, initialDice: 0 });
+  b.refillTimer = 9999; b.autoTimer = 0;
+  const r = b.regions[3];
+  for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) put(b, x, z, 6);
+  b.update(1 / 60);
+  assert.deepEqual(b.warnings.map((w) => b.region(w.x, w.z)), [0, 1, 2]);
+  assert.equal(b.ojama[3].length, 1);
+  const t = b.ojama[3][0].t;
+  run(b, TIMING.warn + 0.1);
+  assert.deepEqual([...b.dice.values()].filter((d) => d.state === 'ghost').map((d) => d.t), [t, t, t]);
+});
+
+test('対戦の自然発生: 1段目のダイスが10個未満なら、地面から補充される', () => {
+  const b = vs();
+  for (let i = 0; i < 10; i++) put(b, i % 6, Math.floor(i / 6), 6); // プレイヤー0は10個
+  b.refillTimer = 0; b.update(1 / 60);
+  const at = b.warnings.map((w) => b.region(w.x, w.z));
+  assert.ok(!at.includes(0));
+  assert.equal(at.filter((r) => r === 1).length, REFILL.count);
 });
 
 console.log(`\n${passed} tests passed`);
