@@ -40,19 +40,19 @@ test('得意目: アイスは3と4で消すと攻撃1.5倍、それ以外は等�
   assert.ok(Math.abs(b.players[0].pool - 13.5) < 1e-9);
   for (let i = 0; i < 5; i++) put(b, i, 2, 5);
   b.settle(b.die(b.stack(4, 2)[0]), 0); // 25点 → 25
-  assert.ok(Math.abs(b.players[0].pool + b.pending.length * ATTACK.perDie - 38.5) < 1e-9);
+  assert.ok(Math.abs(b.players[0].pool + b.ojama[1].length * ATTACK.perDie - 38.5) < 1e-9);
 });
 
 test('攻撃ダイスは3個に1個が、そのタイプの特殊ダイスになる', () => {
   const b = vs(['iron', 'allround']);
   b.players[0].pool = ATTACK.perDie * 6;
   b.flushAttack(0);
-  assert.equal(b.pending.length, 6);
-  assert.equal(b.pending.filter((a) => a.kind === 'iron').length, 2);
+  assert.equal(b.ojama[1].length, 6);
+  assert.equal(b.ojama[1].filter((a) => a.kind === 'iron').length, 2);
   const c = vs(['allround', 'allround']);
   c.players[0].pool = ATTACK.perDie * 6;
   c.flushAttack(0);
-  assert.equal(c.pending.filter((a) => a.kind).length, 0); // オールラウンドは普通のダイスだけ
+  assert.equal(c.ojama[1].filter((a) => a.kind).length, 0); // オールラウンドは普通のダイスだけ
 });
 
 test('氷ダイス: 押すとぶつかるまで滑り、目は変わらない', () => {
@@ -549,12 +549,14 @@ test('壁の真横で投げると、自分の上に落ちてきて、そのダ�
   assert.equal(b.players[0].x, 0); assert.equal(b.players[0].z, 1); // 自分はダイスの上
 });
 
-test('攻撃の予告: 降ってくる予定のダイスを数えられる(スナップショットでも)', () => {
+test('攻撃の予告: 降ってくる予定のダイスを、降る順に目つきで一覧にできる(スナップショットでも)', () => {
   const b = vs(['iron', 'allround']);
   b.players[0].pool = ATTACK.perDie * 3;
   b.flushAttack(0);
   const inc = b.incoming(1);
-  assert.equal(inc.n, 2); assert.equal(inc.kinds.iron, 1);
+  assert.equal(inc.list.length, 3);
+  assert.deepEqual(inc.list.map((o) => o[1]), [0, 0, 'iron']);
+  assert.deepEqual(inc.list.map((o) => o[0]), b.ojama[1].map((o) => o.t));
   const c = Board.fromSnapshot(JSON.parse(JSON.stringify(b.snapshot())));
   assert.deepEqual(c.incoming(1), inc);
 });

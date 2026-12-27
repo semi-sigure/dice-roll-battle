@@ -31,7 +31,8 @@ export const TIMING = {
 export const JUMBO_LINKS = { full: 8, half: 4 };
 
 // specialEvery: 攻撃ダイスのうち何個に1個を特殊ダイスにするか(鉄が強すぎたらここで調整)
-export const ATTACK = { perDie: 20, maxPerSend: 12, specialEvery: 3 };
+// おじゃまダイス: スコア perDie 点ごとに1個。相手の一覧に並び、waveInterval 秒ごとに先頭から perWave 個ずつ降る
+export const ATTACK = { perDie: 20, maxPerSend: 12, specialEvery: 3, perWave: 3, waveInterval: 3.0, firstDelay: 1.0 };
 
 // タイプ(原作のキャラの能力に合わせた5種類)
 export const TYPES = {
@@ -148,7 +149,7 @@ export class Board {
     this.nextId = 1;
     this.time = 0;
     this.warnings = []; // せり上がり予定のマス {x, z, t}
-    this.pending = []; // 落ちてくる攻撃 {to, delay, jumbo}
+    this.pending = []; // 落ちてくるジャンボ {to, delay, jumbo}
     this.events = [];
     this.players = this.regions.map((r, i) => ({
       idx: i, x: r.x0, z: r.z0, action: null, alive: true,
@@ -156,6 +157,8 @@ export class Board {
       pool: 0, jumboNext: 2, held: null, queued: null,
       type: TYPES[types[i]] ? types[i] : 'allround', dir: 'S', stun: 0, carry: null, sent: 0,
     }));
+    this.ojama = this.players.map(() => []); // プレイヤーごとの、降ってくる予定のおじゃまダイス(順番どおり) {t, n, e, kind}
+    this.ojamaTimer = this.players.map(() => 0);
 
     this.regions.forEach((r, i) => {
       for (let k = 0; k < initialDice; k++) {
@@ -849,8 +852,17 @@ export class Board {
       this.pending.splice(i, 1);
       if (!this.players[a.to].alive) continue;
       if (a.jumbo) this.dropJumbo(a.to, a.jumbo);
-      else this.dropDie(a.to, a.kind);
+      else this.dropDie(a.to, a);
     }
+    // おじゃまダイス: 一覧の先頭から、一度に3個まで順番に降らせる
+    this.ojama.forEach((q, pi) => {
+      if (!q.length) return;
+      if (!this.players[pi].alive) { q.length = 0; return; }
+      this.ojamaTimer[pi] -= dt;
+      if (this.ojamaTimer[pi] > 0) return;
+      for (const o of q.splice(0, ATTACK.perWave)) this.dropDie(pi, o);
+      this.ojamaTimer[pi] = ATTACK.waveInterval;
+    });
 
     this.checkLose();
   }
@@ -1006,11 +1018,13 @@ export class Board {
     p.pool -= n * ATTACK.perDie;
     const kind = TYPES[p.type]?.dice ?? null;
     let special = 0;
+    const q = this.ojama[to];
+    if (!q.length) this.ojamaTimer[to] = ATTACK.firstDelay;
     for (let i = 0; i < n; i++) {
       p.sent++;
       const k = kind && p.sent % ATTACK.specialEvery === 0 ? kind : null;
       if (k) special++;
-      this.pending.push({ to, delay: 0.35 + i * 0.12 + this.rng() * 0.15, kind: k });
+      q.push({ ...randomOrientation(this.rng), kind: k }); // 目は送った時点で決まり、一覧に表示される
     }
     this.events.push({ type: 'attack', from: pi, to, n, kind, special });
   }
@@ -1032,7 +1046,9 @@ export class Board {
     return true;
   }
 
-  dropDie(ri, kind = null) {
+  // o: 降らせるダイス({t, n, e, kind})。目が決まっていなければランダム
+  dropDie(ri, o0 = null) {
+    const kind = o0?.kind ?? null;
     const r = this.regions[ri];
     const spots = [];
     for (let z = r.z0; z < r.z0 + r.d; z++)
@@ -1042,7 +1058,7 @@ export class Board {
       }
     if (!spots.length) return;
     const c = spots[Math.floor(this.rng() * spots.length)];
-    const o = randomOrientation(this.rng);
+    const o = o0?.t ? { t: o0.t, n: o0.n, e: o0.e } : randomOrientation(this.rng);
     // おじゃまダイスは、ゆっくり降ってくる
     const d = { id: this.nextId++, x: c.x, z: c.z, ...o, state: 'falling', h: 1, y: DROP_HEIGHT + this.rng() * 2, vy: 0, chain: 0, owner: null, anim: null, slow: OJAMA_FALL };
     if (kind) d.kind = kind;
@@ -1234,7 +1250,9 @@ export class Board {
 
     const links = this.linkCount(comp);
     // 消えかけているのがジャンボだけのときは、リンク数(ジャンボ換算)が目の数以上でないとチェインにならない
-    const canChain = active.length > 0 && (active.some((o) => !o.jumbo) || links >= d.t);
+    // チェインも、消えかけを含めて目の数以上つながっていないと起きない(4なら合計4個)
+    // (ジャンボはリンク数で数える: 8個分、半分以上沈んでいれば4個分)
+    const canChain = active.length > 0 && links >= d.t;
 
     if (canChain) {
       const chain = Math.max(...active.map((o) => o.chain)) + 1;
@@ -1309,6 +1327,7 @@ export class Board {
     b.warnings = this.warnings.map((w) => ({ ...w }));
     b.pending = []; b.events = [];
     b.players = this.players.map((p) => ({ ...p, action: null }));
+    b.ojama = b.players.map(() => []); b.ojamaTimer = b.players.map(() => 0);
     return b;
   }
 
@@ -1371,15 +1390,11 @@ export class Board {
   }
 
   // そのプレイヤーに降ってくる予定の攻撃(予告): 普通のダイスの数、特殊ダイスの種類ごとの数、ジャンボの目
+  // list: 降る順の [目, 種類] の一覧
   incoming(pi) {
-    if (!this.pending.length && this.players[pi]?.incoming) return this.players[pi].incoming; // 通信で受け取った盤面
-    const out = { n: 0, kinds: {}, jumbo: 0 };
-    for (const a of this.pending) {
-      if (a.to !== pi) continue;
-      if (a.jumbo) out.jumbo = a.jumbo;
-      else if (a.kind) out.kinds[a.kind] = (out.kinds[a.kind] || 0) + 1;
-      else out.n++;
-    }
+    if (this.remote) return this.players[pi]?.incoming || { list: [], jumbo: 0 }; // 通信で受け取った盤面
+    const out = { list: (this.ojama?.[pi] || []).map((o) => [o.t, o.kind || 0]), jumbo: 0 };
+    for (const a of this.pending) if (a.to === pi && a.jumbo) out.jumbo = a.jumbo;
     return out;
   }
 
@@ -1423,6 +1438,8 @@ export class Board {
     b.dice = new Map();
     b.events = [];
     b.pending = [];
+    b.remote = true;
+    b.ojama = b.players.map(() => []); b.ojamaTimer = b.players.map(() => 0);
     b.warnings = s.warnings.map(([x, z, t, k]) => (k ? { x, z, t, kind: 'drop' } : { x, z, t }));
     const rows = [...s.dice].sort((a, c) => a[8] - c[8]);
     for (const r of rows) {

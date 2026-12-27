@@ -624,19 +624,41 @@ function assignCorners(board) {
   }
   return best;
 }
-function forecastHtml(inc) {
+// おじゃまダイスの一覧に使う、面の小さな絵
+const iconCache = {};
+function faceIcon(v, kind) {
+  const k = `${v}:${kind || ''}`;
+  if (!iconCache[k]) iconCache[k] = (kind ? drawKindFace(v, kind, 48) : drawFace(v, 48)).toDataURL();
+  return iconCache[k];
+}
+// 降ってくる予定のおじゃまダイスを、降る順に並べる(max 個まで)
+function forecastHtml(inc, max = 14) {
   if (!inc) return '<span class="none">予告なし</span>';
   let html = '';
   if (inc.jumbo) html += `<i class="jumbo">${inc.jumbo}</i>`;
-  for (const [k, n] of Object.entries(inc.kinds || {})) for (let i = 0; i < n; i++) html += `<i class="${k}">${DICE_LABELS[k][0]}</i>`;
-  for (let i = 0; i < Math.min(inc.n, 12); i++) html += '<i></i>';
-  if (inc.n > 12) html += `<span class="none">+${inc.n - 12}</span>`;
+  const list = inc.list || [];
+  for (const [v, k] of list.slice(0, max)) html += `<img class="od" src="${faceIcon(v, k || null)}" alt="${v}">`;
+  if (list.length > max) html += `<span class="none">+${list.length - max}</span>`;
   return html || '<span class="none">予告なし</span>';
+}
+// 自分に降ってくるおじゃまダイスの一覧(画面の上の真ん中に大きく。左上から順に降る)
+let myOjamaKey = '';
+function updateMyOjama(board, vs) {
+  let el = $('myOjama');
+  if (!el) { el = document.createElement('div'); el.id = 'myOjama'; $('hud').appendChild(el); }
+  const inc = vs && me >= 0 && board.players[me]?.alive ? board.incoming(me) : null;
+  const key = JSON.stringify(inc);
+  if (key === myOjamaKey) return;
+  myOjamaKey = key;
+  const has = !!inc && (inc.list?.length || inc.jumbo);
+  el.classList.toggle('hidden', !has);
+  if (has) el.innerHTML = forecastHtml(inc, 30);
 }
 function updateCorners(board) {
   const box = $('corners');
   const vs = roster.length > 0;
   $('hud').classList.toggle('vs', vs);
+  updateMyOjama(board, vs);
   if (!vs) { if (box.innerHTML) box.innerHTML = ''; cornerKey = ''; return; }
   const asg = assignCorners(board);
   const rows = roster.map((r) => {

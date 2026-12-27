@@ -126,3 +126,11 @@ button.mcard:disabled { opacity: 0.45; cursor: default; }
 .corner .fc i.jumbo { width: 20px; height: 20px; line-height: 20px; font-size: 12px; background: #fff3b0; }
 .corner .fc .none { font-size: 10px; color: #8a84c9; }
 .corner canvas { width: 34px; height: 34px; flex: none; }
+
+/* おじゃまダイスの一覧(降る順) */
+.corner .fc img.od { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #00000066; }
+#myOjama { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: 330px; display: flex; flex-wrap: wrap; gap: 3px; padding: 6px 8px; background: rgba(10, 8, 30, 0.72); border-radius: 10px; border: 1px solid #ffffff33; }
+#myOjama.hidden { display: none; }
+#myOjama img.od { width: 26px; height: 26px; border-radius: 5px; border: 1px solid #00000088; }
+#myOjama i.jumbo { display: inline-block; width: 26px; height: 26px; line-height: 26px; text-align: center; font-style: normal; font-weight: 800; border-radius: 5px; background: #fff3b0; color: #222; }
+#myOjama .none { color: #cfc8ff; font-size: 12px; align-self: center; }

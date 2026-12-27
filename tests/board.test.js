@@ -109,11 +109,10 @@ test('スコア20点ごとに、時計回りで次の人へダイスが降る', 
   // 4を4個 → 4×4×1 = 16点(まだ攻撃なし)、つづけて5を5個 → 25点 合計41点 → 2個
   for (let i = 0; i < 4; i++) put(b, i, 0, 4);
   b.settle(b.die(b.stack(3, 0)[0]), 0);
-  assert.equal(b.pending.length, 0);
+  assert.equal(b.ojama[1].length, 0);
   for (let i = 0; i < 5; i++) put(b, i, 2, 5);
   b.settle(b.die(b.stack(4, 2)[0]), 0);
-  assert.equal(b.pending.length, 2);
-  assert.ok(b.pending.every((a) => a.to === 1));
+  assert.equal(b.ojama[1].length, 2); // 次の人(プレイヤー1)の一覧に並ぶ
   // オールラウンドは得意目が「全部」なので攻撃は1.2倍に数える
   assert.ok(Math.abs(b.players[0].pool - (41 * 1.2 - 2 * ATTACK.perDie)) < 1e-9);
   run(b, 6); // おじゃまダイスはゆっくり降ってくる
@@ -127,7 +126,7 @@ test('チェインの途中でも攻撃が出る', () => {
   b.settle(b.die(b.stack(2, 0)[0]), 0); // 9点
   const d = put(b, 3, 0, 3);
   b.settle(d, 0); // 3×4×2 = 24点 → 合計33点 → 1個
-  assert.equal(b.pending.length, 1);
+  assert.equal(b.ojama[1].length, 1);
   assert.ok([...b.dice.values()].some((o) => o.state === 'sinking'));
 });
 
@@ -342,6 +341,39 @@ test('消えかけのダイスの上には、攻撃も自動の2段目も降っ�
   run(c, 3);
   assert.ok(![...c.dice.values()].some((o) => o.state === 'falling' && o.auto)); // 攻撃のおじゃまダイスは別(ゆっくり降ってくる)
   assert.equal(c.stack(2, 2).length <= 1, true);
+});
+
+test('おじゃまダイスは一覧に並び、先頭から一度に3個まで順番に降る', () => {
+  const b = vs();
+  b.players[0].pool = ATTACK.perDie * 7;
+  b.flushAttack(0);
+  assert.equal(b.ojama[1].length, 7);
+  const list = b.incoming(1).list.map((o) => o[0]);
+  assert.equal(list.length, 7);
+  const first = b.ojama[1].slice(0, 3).map((o) => o.t);
+  run(b, ATTACK.firstDelay + 0.05);
+  assert.equal(b.ojama[1].length, 4); // 3個降り始めた
+  const falling = [...b.dice.values()].filter((d) => d.state === 'falling').map((d) => d.t);
+  assert.deepEqual(falling.sort(), first.sort()); // 一覧に出ていた目のまま降る
+  run(b, ATTACK.waveInterval);
+  assert.equal(b.ojama[1].length, 1);
+  run(b, ATTACK.waveInterval);
+  assert.equal(b.ojama[1].length, 0);
+});
+
+test('チェインも、消えかけを含めて目の数以上つながっていないと起きない', () => {
+  // 消えかけの4が2個つながっているところに、4を1個くっつける(合計3個)
+  const c = vs();
+  const s1 = put(c, 0, 0, 4); const s2 = put(c, 1, 0, 4);
+  s1.state = 'sinking'; s1.h = 0.9; s1.chain = 1; s1.owner = 0;
+  s2.state = 'sinking'; s2.h = 0.9; s2.chain = 1; s2.owner = 0;
+  const n = put(c, 2, 0, 4);
+  c.settle(n, 0);
+  assert.equal(n.state, 'idle'); // 合計3個なので消えない
+  const n2 = put(c, 3, 0, 4);
+  c.settle(n2, 0);
+  assert.equal(n2.state, 'sinking'); // 合計4個になればチェイン
+  assert.equal(n.state, 'sinking');
 });
 
 console.log(`\n${passed} tests passed`);
