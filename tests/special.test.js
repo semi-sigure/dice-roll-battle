@@ -692,6 +692,25 @@ test('ダイスに乗ったまま、実体のある沈みかけのダイスの�
   assert.equal(r.state, 'idle'); // 下が消えるまでは判定しない
 });
 
+test('ダイスに乗ったまま、ジャンプ移動でも実体のある沈みかけの上へ乗れる', () => {
+  // 同時入力: 2マス先へ跳べないとき
+  const b = vs();
+  const r = put(b, 1, 1, 3);
+  const k = put(b, 2, 1, 5); k.state = 'sinking'; k.h = 0.8; k.chain = 1; k.owner = 0;
+  put(b, 3, 1, 6); put(b, 3, 1, 6);
+  place(b, 0, 1, 1);
+  assert.ok(b.jump(0, 'E'));
+  assert.equal(r.x, 2); assert.equal(b.levelOf(r), 1);
+  // ジャンプ→横入力: 2マス先が空いていても、隣の沈みかけへ
+  const c = vs();
+  const r2 = put(c, 1, 1, 3);
+  const k2 = put(c, 2, 1, 5); k2.state = 'sinking'; k2.h = 0.8; k2.chain = 1; k2.owner = 0;
+  place(c, 0, 1, 1);
+  assert.ok(c.jump(0, null)); run(c, 0.15);
+  assert.ok(c.move(0, 'E'));
+  assert.equal(r2.x, 2); assert.equal(c.levelOf(r2), 1);
+});
+
 test('持ち上げ → 置く(目はそのまま)', () => {
   const b = vs();
   const d = put(b, 1, 1, 4);

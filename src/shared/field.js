@@ -548,18 +548,25 @@ export class Board {
         if (this.clearAt(x, z) || this.stack(x, z).length === 0) return 'floor';
         const st = this.stack(x, z);
         const u = this.die(st[0]);
-        if (st.length !== 1 || u.state !== 'idle' || u.jumbo || u.anim || u.kind === 'ghost' || u.h < 0.99) return null;
+        // 止まっている1段のダイスか、実体のある沈みかけ(1段目)の上に積める
+        const solidSinking = u.state === 'sinking' && !this.isClear(u);
+        if (st.length !== 1 || !(u.state === 'idle' || solidSinking) || u.jumbo || u.anim || u.kind === 'ghost' || (!solidSinking && u.h < 0.99)) return null;
         if (s.kind === 'ice' || this.dropWarned(x, z)) return null; // 氷は2段目に上がれない・予告のマスの2段目には置けない
         return 'stack';
       };
       let tx = null, tz = null, kind = null;
-      if (base < 0.05) {
+      // 隣へ積めるか(1段上のダイス、または実体のある沈みかけ)
+      const nbU = nbStack.length === 1 ? this.die(nbStack[0]) : null;
+      const adjOk = !!nbU && (Math.abs(nbTop - (base + 1)) < 0.05 || (base < 0.05 && nbU.state === 'sinking')) && landKind(nx, nz) === 'stack';
+      // 先にジャンプしてから横入力なら、隣へ積むのを優先
+      if (redirected && adjOk) { tx = nx; tz = nz; kind = 'stack'; }
+      if (!kind && base < 0.05) {
         const fx = p.x + dir.dx * 2, fz = p.z + dir.dz * 2;
         kind = landKind(fx, fz);
         if (kind === 'stack') kind = null; // 1つ飛ばしで2段目へは跳べない(2マス先は床だけ)
         if (kind) { tx = fx; tz = fz; }
       }
-      if (!kind && nbStack.length === 1 && Math.abs(nbTop - (base + 1)) < 0.05 && landKind(nx, nz) === 'stack') { tx = nx; tz = nz; kind = 'stack'; }
+      if (!kind && adjOk) { tx = nx; tz = nz; kind = 'stack'; }
       if (!kind) return climb(); // 1つ飛ばしできないときは、隣の1段上へ乗り上げる
       const leap = tx !== nx || tz !== nz;
       const midTop = leap ? this.topHeight(nx, nz) : 0;
