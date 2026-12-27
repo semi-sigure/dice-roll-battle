@@ -178,6 +178,8 @@ test('最初のハッピーワンで相手に2のジャンボダイス、消す�
   const d = put(b, nx, jumbo.z, 2);
   b.settle(d, 1);
   assert.equal(jumbo.state, 'sinking');
+  assert.ok(!b.pending.some((a) => a.jumbo)); // 沈みきるまでは送らない
+  jumbo.h = 0.001; b.update(1 / 60);
   const next = b.pending.find((a) => a.jumbo);
   assert.equal(next.jumbo, 3);
   assert.equal(next.to, 2);
@@ -315,6 +317,7 @@ test('6のジャンボを消したら、次は2のジャンボ(消した人の�
   const nx2 = nx + (nx > j.x ? 1 : -1);
   b.settle(put(b, nx2, 0, 6), 1);
   assert.equal(j.state, 'sinking');
+  j.h = 0.001; b.update(1 / 60);
   const next = b.pending.find((a) => a.jumbo);
   assert.equal(next.jumbo, 2);
   assert.equal(next.to, 2); // 消したのはプレイヤー1 → 次はプレイヤー2

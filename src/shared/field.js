@@ -748,6 +748,7 @@ export class Board {
     const under = this.topDie(p.x, p.z);
     const onSinkingJumbo = !!under && under.jumbo && under.state === 'sinking'; // 沈みかけのジャンボの上からは、隣のダイスを持てる
     if (!onSinkingJumbo && !this.liftReach(t, this.footLevel(p))) return false;
+    t.fromUpper = this.levelOf(t) === 1; // 2段目から持ち上げた氷は、2段目にも戻せる
     this.removeFromCell(t);
     t.state = 'carried';
     t.carrier = pi;
@@ -839,7 +840,7 @@ export class Board {
     const lowJ = this.lowJumboAt(nx, nz); // 1段目まで沈んだジャンボの上にも置ける
     const onSinking = (!!nbDie && nbDie.state === 'sinking' && !nbDie.jumbo && s.length === 1) || !!lowJ; // 沈みかけの上にも置ける
     if ((s.length >= 2 && !ow && !lowJ) || (nbDie && !onSinking && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
-    if (t.kind === 'ice' && this.landHeight(nx, nz) > 0.05) return false; // 氷は2段目に置けない
+    if (t.kind === 'ice' && !t.fromUpper && this.landHeight(nx, nz) > 0.05) return false; // 1段目から持ち上げた氷は2段目に置けない
     if (this.landHeight(nx, nz) > 0.95 && this.dropWarned(nx, nz)) return false; // 予告のマスの2段目には置けない
     // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
     const diff = this.footLevel(p) - this.landHeight(nx, nz);
@@ -869,7 +870,7 @@ export class Board {
       const cellLv = s.length && this.die(s[0]).jumbo ? 2 : s.length;
       if (cellLv >= foot + 2 - 0.05 && !this.overwritable(x, z) && !this.lowJumboAt(x, z)) break;
       let ok = (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) || this.overwritable(x, z) || this.clearAt(x, z) || !!this.lowJumboAt(x, z);
-      if (t.kind === 'ice' && this.landHeight(x, z) > 0.05) ok = false; // 氷は床にしか着地しない
+      if (t.kind === 'ice' && !t.fromUpper && this.landHeight(x, z) > 0.05) ok = false; // 1段目から持ち上げた氷は床にしか着地しない
       if (this.landHeight(x, z) > 0.95 && this.dropWarned(x, z)) ok = false; // 予告のマスの2段目には投げられない
       if (ok && !this.playerAt(x, z)) land = { x, z };
     }
@@ -1083,11 +1084,13 @@ export class Board {
     if (upper.state === 'sinking') this.events.push({ type: 'reserve', x: upper.x, z: upper.z, chain: upper.chain, player: owner });
   }
 
-  // ジャンボが沈みきった: 上に置かれていたダイスは床に降り、そこで消える判定をする
+  // ジャンボが沈みきった: そのとき所有権を持っていた人の次のプレイヤーへ、1つ大きい目のジャンボを送る(6なら2に戻る。原作どおり)。
+  // 上に置かれていたダイスは床に降り、そこで消える判定をする
   finishJumbo(j) {
     const owner = j.owner ?? this.region(j.x, j.z);
     const cells = this.footprint(j);
     this.removeDie(j);
+    this.sendJumbo(owner, j.t >= 6 ? 2 : j.t + 1);
     for (const [x, z] of cells) {
       if (!this.inBounds(x, z)) continue;
       const u = this.topDie(x, z);
@@ -1168,10 +1171,10 @@ export class Board {
     this.events.push({ type: 'sendOne', from: pi, to, ground: free });
   }
 
-  // ジャンボダイスがマップ上にあるか(消えかけているものは数えない)。落下待ちも数える
+  // ジャンボダイスがマップ上にあるか。落下待ちと、沈みかけも数える
   hasJumbo() {
     if (this.pending.some((a) => a.jumbo)) return true;
-    for (const d of this.dice.values()) if (d.jumbo && d.state !== 'sinking' && d.state !== 'fading') return true;
+    for (const d of this.dice.values()) if (d.jumbo) return true;
     return false;
   }
 
@@ -1391,8 +1394,6 @@ export class Board {
     if (o.jumbo) {
       o.state = 'sinking'; o.h = 1;
       this.events.push({ type: 'jumboVanish', player: owner, v: o.t });
-      // 消した人の次のプレイヤーへ、1つ大きい目のジャンボ(6を消したら2に戻る)
-      this.sendJumbo(owner, o.t >= 6 ? 2 : o.t + 1);
     } else if (this.levelOf(o) === 0 && o.t !== 1) { // 1(ハッピーワン)は沈まずに消える
       o.state = 'sinking'; o.h = 1;
     } else {

@@ -954,4 +954,41 @@ test('列の一部しか降らせる場所がなければ、残りは同じ列�
   assert.deepEqual(b.incoming(1).list.map((o) => o[2]), [1, 0, 1]);
 });
 
+test('2段目の氷を持ち上げたら、隣の2段目にも、1段目の上に乗っていれば床にも置ける', () => {
+  for (const onDie of [1, 2]) { // 1段目の上から / 2段目の上から
+    const b = vs();
+    for (const [x, z] of [[1, 1], [2, 1], [1, 0], [0, 1], [1, 2]]) put(b, x, z, 6);
+    if (onDie === 2) put(b, 1, 1, 5);
+    const ice = put(b, 2, 1, 4, 'ice');
+    place(b, 0, 1, 1); b.players[0].dir = 'E';
+    assert.ok(b.lift(0)); run(b, 0.3);
+    assert.ok(b.move(0, 'N'));
+    assert.equal(ice.x, 1); assert.equal(ice.z, 0); assert.equal(b.levelOf(ice), 1); assert.equal(ice.t, 4);
+  }
+  const c = vs(); // 床が空いていれば床にも置ける
+  put(c, 1, 1, 6); put(c, 2, 1, 6); const ice = put(c, 2, 1, 4, 'ice');
+  place(c, 0, 1, 1); c.players[0].dir = 'E';
+  assert.ok(c.lift(0)); run(c, 0.3);
+  assert.ok(c.move(0, 'N')); assert.equal(c.levelOf(ice), 0);
+});
+
+test('2段目から持ち上げた氷は、奥が1段で埋まっていても投げられる', () => {
+  const b = vs();
+  for (let x = 1; x < 12; x++) put(b, x, 1, 6);
+  const ice = put(b, 2, 1, 4, 'ice');
+  place(b, 0, 1, 1); b.players[0].dir = 'E';
+  assert.ok(b.lift(0)); run(b, 0.3);
+  assert.ok(b.lift(0)); run(b, 2);
+  assert.equal(ice.x, 11); assert.equal(b.levelOf(ice), 1);
+});
+
+test('消すたびの攻撃は、必ず攻撃表の個数(0〜3個)どおり', () => {
+  for (const [type, v, n, want] of [['allround', 2, 2, 3], ['allround', 4, 4, 0], ['ice', 3, 3, 0], ['magnet', 5, 5, 2], ['ghost', 6, 6, 1], ['iron', 2, 2, 0]]) {
+    const b = vs([type, 'allround']);
+    let last; for (let i = 0; i < n; i++) last = put(b, i % 6, Math.floor(i / 6), v);
+    b.settle(last, 0);
+    assert.equal(b.ojama[1].length, want, type + v);
+  }
+});
+
 console.log(`\n${passed} tests passed`);
