@@ -201,7 +201,7 @@ export class Board {
     const s = this.stack(x, z);
     if (s.length === 0) return 0;
     const lower = this.die(s[0]);
-    if (lower.jumbo) return 2 * lower.h;
+    if (lower.jumbo) return 2 * lower.h + (s[2] != null ? this.die(s[2]).h : 0); // 沈みかけのジャンボの上にダイスが乗ることがある
     if (s.length === 1) return lower.h;
     return lower.h + this.die(s[1]).h;
   }
@@ -214,8 +214,21 @@ export class Board {
   baseHeight(d) {
     if (d.jumbo) return 0;
     const s = this.stack(d.x, d.z);
-    return s.indexOf(d.id) === 1 ? this.die(s[0]).h : 0;
+    const i = s.indexOf(d.id);
+    if (i === 2 && this.die(s[0]).jumbo) return 2 * this.die(s[0]).h; // 沈みかけのジャンボの上
+    return i === 1 ? this.die(s[0]).h : 0;
   }
+
+  // 1段目の高さまで沈んだジャンボ(上にダイスを置ける・投げられる)。そのマスにダイスがまだ乗っていなければ返す
+  lowJumboAt(x, z) {
+    const s = this.stack(x, z);
+    if (s.length !== 2 || s[0] !== s[1]) return null;
+    const j = this.die(s[0]);
+    return j && j.jumbo && j.state === 'sinking' && j.h <= 0.5 ? j : null;
+  }
+
+  // つながりを調べるときの段(沈みかけのジャンボの上のダイスは2段目として数える)
+  matchLevel(d) { const lv = this.levelOf(d); return lv === 2 ? 1 : lv; }
 
   isFloorDie(d) { return this.stack(d.x, d.z)[0] === d.id; }
 
@@ -533,10 +546,12 @@ export class Board {
       this.removeFromCell(s);
       this.crush(tx, tz);
       s.x = tx; s.z = tz;
-      Object.assign(s, rollOrientation(s, dirKey)); // 同じ面のままは移れない: 跳ぶ方向に転がる
+      // 同じ面のままは移れない: 跳ぶ方向に転がる。1つ飛ばしのときは2回転がって裏側の面になる
+      Object.assign(s, rollOrientation(s, dirKey));
+      if (leap) Object.assign(s, rollOrientation(s, dirKey));
       this.stack(tx, tz).push(s.id);
       const d2 = dur * (leap ? 1.5 : 1);
-      s.anim = { type: 'hopRoll', dir: dirKey, from, elapsed: 0, dur: d2, by: pi, clear: leap ? midTop + 0.2 : 0 };
+      s.anim = { type: 'hopRoll', dir: dirKey, from, elapsed: 0, dur: d2, by: pi, clear: leap ? midTop + 0.2 : 0, rolls: leap ? 2 : 1 };
       p.action = { fromX: p.x, fromZ: p.z, fromY: curTop, elapsed: 0, dur: d2, ridingId: s.id, jump: true };
       p.x = tx; p.z = tz;
       if (kind === 'stack') this.events.push({ type: 'stack', x: tx, z: tz, player: pi });
@@ -600,7 +615,9 @@ export class Board {
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
     const t = this.topDie(nx, nz);
     if (!t || t.state !== 'idle' || t.anim || !this.movable(t)) return false;
-    if (!this.liftReach(t, this.footLevel(p))) return false;
+    const under = this.topDie(p.x, p.z);
+    const onSinkingJumbo = !!under && under.jumbo && under.state === 'sinking'; // 沈みかけのジャンボの上からは、隣のダイスを持てる
+    if (!onSinkingJumbo && !this.liftReach(t, this.footLevel(p))) return false;
     this.removeFromCell(t);
     t.state = 'carried';
     t.carrier = pi;
@@ -642,6 +659,7 @@ export class Board {
   // 置く・投げるときの着地の高さ(消えかけの2段目は上書きするので数えない)
   landHeight(x, z) {
     if (this.clearAt(x, z)) return 0; // 透明な沈みかけは潰して床に着く
+    if (this.lowJumboAt(x, z)) return 1; // 1段目まで沈んだジャンボの上は1段目として数える
     const s = this.stack(x, z);
     if (s.length === 1 && this.die(s[0]).state === 'sinking' && !this.die(s[0]).jumbo) return 1; // 沈みかけは沈む前の段で数える
     return this.overwritable(x, z) ? this.topHeight(x, z) - 1 : this.topHeight(x, z);
@@ -659,6 +677,7 @@ export class Board {
   footLevel(p) {
     const s = this.topDie(p.x, p.z);
     if (s && s.state === 'sinking' && !s.jumbo) return this.baseHeight(s) + 1;
+    if (s && s.jumbo && s.state === 'sinking') return s.h > 0.5 ? 2 : 1; // 沈みかけのジャンボは段で数える
     return this.topHeight(p.x, p.z);
   }
 
@@ -684,8 +703,9 @@ export class Board {
     const ow = this.overwritable(nx, nz); // 消えかけの2段目には、目に関係なく上書きして置ける
     const clear = this.clearAt(nx, nz); // 透明な沈みかけは潰して置ける
     const nbDie = clear ? null : ow ? this.die(s[0]) : this.topDie(nx, nz);
-    const onSinking = !!nbDie && nbDie.state === 'sinking' && !nbDie.jumbo && s.length === 1; // 沈みかけの上にも置ける
-    if ((s.length >= 2 && !ow) || (nbDie && !onSinking && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
+    const lowJ = this.lowJumboAt(nx, nz); // 1段目まで沈んだジャンボの上にも置ける
+    const onSinking = (!!nbDie && nbDie.state === 'sinking' && !nbDie.jumbo && s.length === 1) || !!lowJ; // 沈みかけの上にも置ける
+    if ((s.length >= 2 && !ow && !lowJ) || (nbDie && !onSinking && (nbDie.jumbo || nbDie.kind === 'ghost' || nbDie.state !== 'idle' || nbDie.anim))) return false;
     if (t.kind === 'ice' && this.landHeight(nx, nz) > 0.05) return false; // 氷は2段目に置けない
     if (this.landHeight(nx, nz) > 0.95 && this.dropWarned(nx, nz)) return false; // 予告のマスの2段目には置けない
     // 足もとと同じ高さか、1段下(乗っているダイスと同じ段)に置ける
@@ -711,7 +731,7 @@ export class Board {
       const x = p.x + dir.dx * k, z = p.z + dir.dz * k;
       if (!this.inBounds(x, z)) break;
       const s = this.stack(x, z);
-      let ok = (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) || this.overwritable(x, z) || this.clearAt(x, z);
+      let ok = (s.length < 2 && !(s.length && this.die(s[0]).jumbo)) || this.overwritable(x, z) || this.clearAt(x, z) || !!this.lowJumboAt(x, z);
       if (t.kind === 'ice' && this.landHeight(x, z) > 0.05) ok = false; // 氷は床にしか着地しない
       if (this.landHeight(x, z) > 0.95 && this.dropWarned(x, z)) ok = false; // 予告のマスの2段目には投げられない
       if (ok && !this.playerAt(x, z)) land = { x, z };
@@ -791,7 +811,7 @@ export class Board {
           if (!d.jumbo && before > CLEAR_AT && d.h <= CLEAR_AT) { this.dropThrough(d); break; }
           // 原作の仕様: ジャンボが半分以上沈んだ瞬間、内部のチェイン数が1に戻る
           if (d.jumbo && before > 0.5 && d.h <= 0.5) d.chain = 1;
-          if (d.h <= 0) { if (d.jumbo) this.removeDie(d); else this.finishSink(d); }
+          if (d.h <= 0) { if (d.jumbo) this.finishJumbo(d); else this.finishSink(d); }
           break;
         }
         case 'fading':
@@ -918,6 +938,18 @@ export class Board {
     this.events.push({ type: 'crush', x: upper.x, z: upper.z });
     this.settle(upper, owner, 2);
     if (upper.state === 'sinking') this.events.push({ type: 'reserve', x: upper.x, z: upper.z, chain: upper.chain, player: owner });
+  }
+
+  // ジャンボが沈みきった: 上に置かれていたダイスは床に降り、そこで消える判定をする
+  finishJumbo(j) {
+    const owner = j.owner ?? this.region(j.x, j.z);
+    const cells = this.footprint(j);
+    this.removeDie(j);
+    for (const [x, z] of cells) {
+      if (!this.inBounds(x, z)) continue;
+      const u = this.topDie(x, z);
+      if (u && u.state === 'idle' && !u.anim) this.settle(u, owner, 2);
+    }
   }
 
   finishSink(d) {
@@ -1068,7 +1100,7 @@ export class Board {
     if (thrown) this.overwrite(d.x, d.z); // 投げたダイスは消えかけの2段目を上書きする
     this.crush(d.x, d.z); // 透明な沈みかけは潰す
     const s = this.stack(d.x, d.z);
-    if (s.length >= 2 || (s.length && this.die(s[0]).jumbo)) {
+    if (!(thrown && this.lowJumboAt(d.x, d.z)) && (s.length >= 2 || (s.length && this.die(s[0]).jumbo))) {
       // 着地先が埋まっていたら消える
       this.dice.delete(d.id);
       return;
@@ -1112,7 +1144,7 @@ export class Board {
     const out = [];
     const cells = this.footprint(d);
     const inFoot = (x, z) => cells.some(([a, b]) => a === x && b === z);
-    const levels = d.jumbo ? [0, 1] : [this.levelOf(d)];
+    const levels = d.jumbo ? [0, 1] : [this.matchLevel(d)];
     for (const [cx, cz] of cells)
       for (const k in DIRS) {
         const nx = cx + DIRS[k].dx, nz = cz + DIRS[k].dz;
@@ -1123,8 +1155,10 @@ export class Board {
           if (id != null && id !== d.id) {
             const o = this.die(id);
             // ジャンボは1段目・2段目どちらのダイスともつながる
-            if (o.jumbo || lv === this.levelOf(o)) out.push(o);
+            if (o.jumbo || lv === this.matchLevel(o)) out.push(o);
           }
+          // 沈みかけのジャンボの上のダイスは、2段目のダイスとつながる
+          if (lv === 1 && s[2] != null && s[2] !== d.id && !d.jumbo) out.push(this.die(s[2]));
         }
       }
     return out;
@@ -1175,7 +1209,7 @@ export class Board {
     if (!this.dice.has(d.id) || d.state !== 'idle' || d.anim) return;
     const lv = this.levelOf(d);
     if (lv < 0) return;
-    if (lv === 1 && this.die(this.stack(d.x, d.z)[0]).state !== 'idle') return; // 沈みかけの上は予約チェインで判定
+    if (lv >= 1 && this.die(this.stack(d.x, d.z)[0]).state !== 'idle') return; // 沈みかけ(ジャンボも)の上は、下が消えたときに判定
     const owner = by ?? this.region(d.x, d.z);
 
     if (d.t === 1) {
@@ -1347,7 +1381,7 @@ export class Board {
       const a = d.anim;
       dice.push([d.id, d.x, d.z, d.t, d.n, d.e, ST[d.state], +d.h.toFixed(3), this.levelOf(d), d.chain, d.fade != null ? +d.fade.toFixed(3) : 0,
         d.y != null ? +d.y.toFixed(3) : 0, d.vy != null ? +d.vy.toFixed(2) : 0, d.jumbo ? 1 : 0,
-        a ? [a.type, a.dir, a.from.x, a.from.z, a.from.t, a.from.n, a.from.e, a.from.base, +a.elapsed.toFixed(3), a.dur] : 0, d.owner ?? -1,
+        a ? [a.type, a.dir, a.from.x, a.from.z, a.from.t, a.from.n, a.from.e, a.from.base, +a.elapsed.toFixed(3), a.dur, a.rolls ?? 1, a.clear ?? 0] : 0, d.owner ?? -1,
         KIND[d.kind] ?? 0, d.carrier ?? -1, d.slow ? 1 : 0,
         d.flight ? [d.flight.fx, d.flight.fz, d.flight.fy, +d.flight.t.toFixed(3), d.flight.dur] : 0]);
     }
@@ -1390,7 +1424,7 @@ export class Board {
       if (fade) d.fade = fade;
       if (ST[st] === 'falling') { d.y = y; d.vy = vy; }
       if (jumbo) d.jumbo = true;
-      if (a) d.anim = { type: a[0], dir: a[1], from: { x: a[2], z: a[3], t: a[4], n: a[5], e: a[6], base: a[7] }, elapsed: a[8], dur: a[9] };
+      if (a) d.anim = { type: a[0], dir: a[1], from: { x: a[2], z: a[3], t: a[4], n: a[5], e: a[6], base: a[7] }, elapsed: a[8], dur: a[9], rolls: a[10] ?? 1, clear: a[11] ?? 0 };
       b.dice.set(id, d);
       if (lv < 0) continue;
       if (jumbo && ST[st] !== 'falling') { for (const [fx, fz] of [[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]]) b.cells[fz * s.w + fx].push(id, id); }

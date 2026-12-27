@@ -353,7 +353,7 @@ function updateDice(board, now) {
       const a = d.anim, f = a.from, dir = DIRS[a.dir];
       const t = Math.min(1, a.elapsed / a.dur);
       const e = easeInOut(t);
-      tmpQ.setFromAxisAngle(tmpV.set(dir.dz, 0, -dir.dx).normalize(), (Math.PI / 2) * e);
+      tmpQ.setFromAxisAngle(tmpV.set(dir.dz, 0, -dir.dx).normalize(), (Math.PI / 2) * (a.rolls || 1) * e); // 1つ飛ばしは2回転(裏側の面に)
       m.material = materialsFor(f, false, d.kind);
       m.quaternion.copy(tmpQ);
       const amp = Math.max(0.7, (a.clear ?? 0) - (f.base + board.baseHeight(d)) / 2); // 間のダイスに触れない高さ

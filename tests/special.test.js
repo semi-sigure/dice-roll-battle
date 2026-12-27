@@ -336,7 +336,7 @@ test('ダイスといっしょにジャンプ: 2マス先に行けないとき�
   assert.equal(b.topHeight(2, 1), 2);
 });
 
-test('1段目のダイスの上から、ダイスごと1つ飛ばしで2マス先へ(間にダイスがあってもなくても)。ダイスは転がる', () => {
+test('1段目のダイスの上から、ダイスごと1つ飛ばしで2マス先へ(間にダイスがあってもなくても)。ダイスは裏側の面になる', () => {
   for (const mid of [false, true]) {
     const b = vs();
     const s = put(b, 1, 1, 3);
@@ -344,7 +344,7 @@ test('1段目のダイスの上から、ダイスごと1つ飛ばしで2マス�
     place(b, 0, 1, 1);
     assert.ok(b.jump(0, 'E'));
     assert.equal(s.x, 3); assert.equal(b.levelOf(s), 0);
-    assert.equal(s.t, rollOrientation({ t: 3, n: 2, e: 1 }, 'E').t);
+    assert.equal(s.t, 4); // 3の裏側
     assert.equal(b.players[0].x, 3);
   }
   // 2マス先が1段のダイス(2段目になる)へは、1つ飛ばしでは跳べない
@@ -574,6 +574,60 @@ test('沈みかけの1段目から、沈みかけのジャンボへ移れる', (
   const s0 = put(b, nx, j.z, 5); s0.state = 'sinking'; s0.h = 0.4;
   place(b, 0, nx, j.z);
   assert.ok(b.move(0, nx > j.x ? 'W' : 'E'));
+});
+
+function lowJumbo(b, h) {
+  // (2,1)〜(3,2)に沈みかけのジャンボを置く
+  const j = { id: b.nextId++, x: 2, z: 1, t: 3, n: 2, e: 1, jumbo: true, state: 'sinking', h, chain: 1, owner: 0, anim: null };
+  b.dice.set(j.id, j);
+  for (const [x, z] of b.footprint(j)) b.stack(x, z).push(j.id, j.id);
+  return j;
+}
+function carry(b, pi, t) {
+  // ダイスを持たせる
+  const p = b.players[pi];
+  const d = b.addDie(p.x, p.z, 'idle', 1); Object.assign(d, { t, n: t === 2 || t === 5 ? 1 : 2 });
+  d.e = [1, 2, 3, 4, 5, 6].find((v) => v !== d.t && v !== 7 - d.t && v !== d.n && v !== 7 - d.n);
+  b.removeFromCell(d); d.state = 'carried'; d.carrier = pi; p.carry = d.id;
+  return d;
+}
+
+test('沈みかけのジャンボの上から、隣のダイスを持ち上げられる', () => {
+  const b = vs();
+  lowJumbo(b, 0.8);
+  const d = put(b, 4, 1, 4);
+  place(b, 0, 3, 1); b.players[0].dir = 'E';
+  assert.ok(b.lift(0));
+  assert.equal(d.state, 'carried');
+});
+
+test('1段目の高さまで沈んだジャンボの上にダイスを置ける。ジャンボが沈みきると床に降りる', () => {
+  const b = vs();
+  const j = lowJumbo(b, 0.9);
+  put(b, 4, 1, 6);
+  place(b, 0, 4, 1); // 隣の1段目のダイスの上から
+  const d = carry(b, 0, 4);
+  assert.equal(b.placeCarry(b.players[0], 'W'), false); // まだ2段分の高さなので置けない
+  j.h = 0.5;
+  assert.ok(b.placeCarry(b.players[0], 'W'));
+  assert.equal(b.stack(3, 1).length, 3);
+  assert.ok(Math.abs(b.baseHeight(d) - 1) < 0.01);
+  assert.ok(Math.abs(b.topHeight(3, 1) - 2) < 0.01);
+  run(b, 10);
+  assert.equal(b.dice.has(j.id), false);
+  assert.equal(b.levelOf(d), 0); // 床に降りた
+});
+
+test('1段目の高さまで沈んだジャンボの上へ投げられる', () => {
+  const b = vs();
+  lowJumbo(b, 0.4);
+  for (let x = 4; x < 12; x++) { put(b, x, 1, 6); put(b, x, 1, 6); } // ジャンボより奥は埋まっている
+  place(b, 0, 0, 1); b.players[0].dir = 'E';
+  const d = carry(b, 0, 4);
+  assert.ok(b.lift(0));
+  assert.equal(d.x, 3);
+  run(b, 1.6);
+  assert.equal(b.stack(3, 1)[2], d.id);
 });
 
 test('持ち上げ → 置く(目はそのまま)', () => {
