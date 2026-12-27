@@ -2,52 +2,12 @@
 <style>body{margin:0;background:#14122b;overflow:hidden}canvas{display:block}</style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
-// img/chars の画像を3Dモデルに貼って確かめるページ(ゲーム本体からは使っていない)
+// img/chars の画像を3Dモデルに貼って確かめるページ(キャラ本体は src/client/fusakko.js)
 // リポジトリの直下で npx serve を動かし、/tools/fusakko-preview.html を見る。?view=game で実際の大きさ
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-const loads = [];
-const loader = new THREE.TextureLoader();
-const tex = (n) => { let t; loads.push(new Promise((ok, ng) => { t = loader.load(`../img/chars/${n}.webp`, ok, null, ng); })); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = 8; return t; };
-const LOOK = {
-  allround: { trim: '#ff9d3f', ball: '#fff0d2' }, ice: { trim: '#8fd0f7', ball: '#d5f1ff' }, ghost: { trim: '#a78bf0', ball: '#d3c2ff' },
-  magnet: { trim: null, matcap: 'matcap_silver' }, iron: { trim: '#5b626e', matcap: 'matcap_iron' },
-};
-function makeFusakko(type, faceName, ring) {
-  const L = LOOK[type], g = new THREE.Group();
-  const std = (o) => new THREE.MeshStandardMaterial({ roughness: 0.7, ...o });
-  const skin = std({ color: '#ffeed2', emissive: '#ffeed2', emissiveIntensity: 0.32 }), cloth = std({ map: tex(`cloth_${type}`) });
-  const add = (geo, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; g.add(m); return m; };
-  const HY = 0.52, R = 0.27, OPEN = 0.92;
-  add(new THREE.SphereGeometry(R, 32, 24), skin, 0, HY, 0);
-  // 表情: 顔の前だけを覆う球の一部に、透明な画像を貼る
-  const fw = 1.85, fh = 1.85;
-  const f = add(new THREE.SphereGeometry(R + 0.004, 32, 24, Math.PI / 2 - fw / 2, fw, Math.PI / 2 - fh / 2, fh), new THREE.MeshBasicMaterial({ map: tex(`face_${faceName}`), transparent: true }), 0, HY, 0);
-  f.castShadow = false;
-  // 頭巾: 前に丸い穴の開いた球。u は顔のまわりを1周、0〜0.5 が本人の左(+x)
-  const hood = new THREE.SphereGeometry(R + 0.045, 48, 24, 0, Math.PI * 2, OPEN, Math.PI - OPEN);
-  hood.rotateX(Math.PI / 2); hood.rotateZ(Math.PI / 2);
-  const p = hood.attributes.position;
-  add(hood, cloth, 0, HY, -0.01);
-  const rr = (R + 0.045) * Math.sin(OPEN), rz = (R + 0.045) * Math.cos(OPEN) - 0.01;
-  for (const s of type === 'magnet' ? [0, 1] : [0]) {
-    const rim = new THREE.TorusGeometry(rr, 0.035, 12, 40, type === 'magnet' ? Math.PI : Math.PI * 2);
-    rim.rotateZ(-Math.PI / 2 + s * Math.PI);
-    add(rim, std({ color: L.trim ?? ['#2f7bf0', '#ec2f2f'][s] }), 0, HY, rz);
-  }
-  // 房(金属は matcap)
-  const ball = L.matcap ? new THREE.MeshMatcapMaterial({ matcap: tex(L.matcap) }) : std({ color: L.ball, roughness: 1 });
-  for (const s of [-1, 1]) add(new THREE.SphereGeometry(0.105, 20, 16), ball, s * 0.235, HY + 0.255, -0.03);
-  // マント: u=0 が正面の合わせ目
-  const capeMat = type === 'ghost' ? std({ map: tex('cape_ghost'), alphaTest: 0.5, side: THREE.DoubleSide }) : cloth;
-  add(new THREE.CylinderGeometry(0.13, 0.25, 0.27, 32, 1, true), capeMat, 0, 0.2, 0);
-  for (const s of [-1, 1]) {
-    const hand = add(new THREE.SphereGeometry(0.05, 12, 10), skin, s * 0.24, 0.2, 0.06);
-    const foot = add(new THREE.SphereGeometry(0.07, 12, 10), skin, s * 0.09, 0.045, 0.04); foot.scale.set(1, 0.65, 1.3);
-  }
-  if (ring) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.028, 8, 40), new THREE.MeshBasicMaterial({ color: ring })); r.rotation.x = Math.PI / 2; r.position.y = 0.03; g.add(r); }
-  return g;
-}
+import { makeFusakko as make, charsReady, FACES } from '../src/client/fusakko.js';
+const makeFusakko = (type, face, color) => { const g = make(type, color ?? '#ffffff'); g.userData.char.setFace(face); return g; };
 const view = new URLSearchParams(location.search).get('view') || 'close';
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setSize(innerWidth, innerHeight); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -56,7 +16,7 @@ const scene = new THREE.Scene(); scene.background = new THREE.Color('#14122b');
 scene.add(new THREE.HemisphereLight('#d9d4ff', '#3a2f63', 1.1)); // 照明はゲーム本体と同じ
 const sun = new THREE.DirectionalLight('#ffffff', 2); sun.position.set(-6, 14, 7); sun.castShadow = true; scene.add(sun);
 const cam = new THREE.PerspectiveCamera(36, innerWidth / innerHeight, 0.1, 120);
-const TYPES = Object.keys(LOOK), FACES = ['normal', 'blink', 'effort', 'happy', 'stun', 'sad'];
+const TYPES = ['allround', 'ice', 'ghost', 'magnet', 'iron'];
 const floor = new THREE.Mesh(new THREE.BoxGeometry(14, 0.3, 14), new THREE.MeshStandardMaterial({ color: '#4b3f8a' })); floor.position.y = -0.15; floor.receiveShadow = true; scene.add(floor);
 if (view === 'close') {
   TYPES.forEach((t, i) => { const a = makeFusakko(t, 'normal'); a.position.set((i - 2) * 0.95, 0, 0.7); a.rotation.y = 0.35; scene.add(a);
@@ -74,5 +34,5 @@ if (view === 'close') {
   spots.forEach(([x, z, ry], i) => { const a = makeFusakko(TYPES[i], 'normal', COL[i]); a.position.set(x, 0.94, z); a.rotation.y = ry; scene.add(a); });
   cam.position.set(6.4, 8.8, 6.4); cam.lookAt(0, 0, 0);
 }
-await Promise.all(loads); renderer.render(scene, cam); document.title = 'ready';
+await charsReady(); renderer.render(scene, cam); document.title = 'ready';
 </script>

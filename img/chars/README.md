@@ -13,6 +13,6 @@
 
 表情: `normal` 普段のにやり顔 / `blink` まばたき / `effort` 持ち上げ・投げ / `happy` 消したとき・勝ち / `stun` 気絶 / `sad` 脱落・負け
 
-オールラウンド・アイス・ゴーストの房は、画像なしで単色(色は `tools/fusakko-preview.html` の `LOOK`)。
+オールラウンド・アイス・ゴーストの房は、画像なしで単色(色は `src/client/fusakko.js` の `LOOK`)。
 
 3Dに貼った見え方は、リポジトリの直下で `npx serve` を動かし `/tools/fusakko-preview.html` で確認できる(ゲームのサーバーからは開けない)(`?view=faces` 表情、`?view=game` 実際の大きさ)。
