@@ -165,14 +165,14 @@ function materialsFor(o, ghost = false, kind = null) {
 
 // ---------- シーン ----------
 const canvas = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#14122b');
+renderer.setClearColor(0x000000, 0); // 背景は CSS(#game の img/sky.webp)
 scene.fog = new THREE.Fog('#14122b', 22, 44);
 
 const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 120);
@@ -199,7 +199,11 @@ function slotColor(i) {
 // 床(盤面の形が変わったら作り直す)
 let floorGroup = null, floorKey = '';
 const tileGeo = new THREE.BoxGeometry(0.97, 0.3, 0.97);
-const tileMats = REGION_TINTS.map(([a, b]) => [new THREE.MeshStandardMaterial({ color: a, roughness: 0.8 }), new THREE.MeshStandardMaterial({ color: b, roughness: 0.8 })]);
+// マスは座布団。白っぽい布の画像に、陣地ごとの色を掛ける
+const cushionTex = new THREE.TextureLoader().load('img/cushion.webp');
+cushionTex.colorSpace = THREE.SRGBColorSpace; cushionTex.anisotropy = 8;
+const tileMat = (color) => new THREE.MeshStandardMaterial({ color, map: cushionTex, roughness: 0.95 });
+const tileMats = REGION_TINTS.map(([a, b]) => [tileMat(a), tileMat(b)]);
 const baseMat = new THREE.MeshStandardMaterial({ color: '#2a2358', roughness: 0.9 });
 
 function buildFloor(board) {
@@ -211,7 +215,7 @@ function buildFloor(board) {
   floorGroup = new THREE.Group();
   const multi = board.regions.length > 1;
   board.regions.forEach((r, i) => {
-    const mats = multi ? tileMats[i] : [new THREE.MeshStandardMaterial({ color: '#5b4fb0', roughness: 0.8 }), new THREE.MeshStandardMaterial({ color: '#4a3f99', roughness: 0.8 })];
+    const mats = multi ? tileMats[i] : [tileMat('#5b4fb0'), tileMat('#4a3f99')];
     for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) {
       const t = new THREE.Mesh(tileGeo, mats[(x + z) % 2]);
       t.position.set(wx(x), -0.15, wz(z));
