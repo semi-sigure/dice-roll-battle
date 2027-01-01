@@ -305,6 +305,41 @@ test('ゆうれいダイス: 押してきたダイスとも入れ替わる', () 
   assert.equal(d.x, 2); assert.equal(g.x, 1);
 });
 
+test('ゆうれいダイス: 1段目でも2段目でも持ち上げられない', () => {
+  const b = vs();
+  const g = put(b, 2, 1, 3, 'ghost');
+  place(b, 0, 1, 1); b.players[0].dir = 'E';
+  assert.equal(b.lift(0), false);
+  put(b, 2, 2, 6); const u = put(b, 2, 2, 3, 'ghost'); put(b, 1, 2, 6);
+  place(b, 0, 1, 2); b.players[0].dir = 'E';
+  assert.equal(b.lift(0), false);
+  assert.equal(g.state, 'idle'); assert.equal(u.state, 'idle'); assert.equal(b.players[0].carry, null);
+});
+
+test('ゆうれいダイス: 2段目どうしでも、転がす・押すと場所が入れ替わる', () => {
+  for (const ride of [true, false]) {
+    const b = vs();
+    for (const x of [0, 1, 2]) put(b, x, 1, 6, 'iron');
+    const d = put(b, 1, 1, 5), g = put(b, 2, 1, 3, 'ghost');
+    place(b, 0, ride ? 1 : 0, 1);
+    const want = ride ? rollOrientation(d, 'E').t : 5;
+    assert.ok(b.move(0, 'E'));
+    assert.equal(g.anim.from.base, 1); // 2段目の高さのまま動く
+    run(b, 1);
+    assert.equal(d.x, 2); assert.equal(b.levelOf(d), 1); assert.equal(d.t, want);
+    assert.equal(g.x, 1); assert.equal(b.levelOf(g), 1); assert.equal(g.t, 3);
+    assert.equal(b.players[0].x, ride ? 2 : 0);
+  }
+});
+
+test('ゆうれいダイス: 2段目のゆうれいと1段目のダイスは入れ替わらない', () => {
+  const b = vs();
+  put(b, 2, 1, 6); const g = put(b, 2, 1, 3, 'ghost'), d = put(b, 1, 1, 5);
+  place(b, 0, 0, 1);
+  b.move(0, 'E'); run(b, 1);
+  assert.equal(d.x, 1); assert.equal(g.x, 2);
+});
+
 test('鉄ダイス: 転がせない・押せない・持ち上げられない(上には乗れる)', () => {
   const b = vs();
   const d = put(b, 1, 1, 3, 'iron');
@@ -990,6 +1025,15 @@ test('消すたびの攻撃は、必ず攻撃表の個数(0〜3個)どおり', (
     b.settle(last, 0);
     assert.equal(b.ojama[1].length, want, type + v);
   }
+});
+
+test('沈みかけの上の消えかけへ転がすと、消えかけは上書きされて3段に重ならない', () => {
+  const b = vs();
+  const k = put(b, 2, 1, 5); k.state = 'sinking'; k.h = 0.8; k.chain = 1; k.owner = 0;
+  const f = put(b, 2, 1, 4); f.state = 'fading'; f.fade = 0.9; f.chain = 1; f.owner = 0;
+  put(b, 1, 1, 3); place(b, 0, 1, 1);
+  if (b.move(0, 'E')) assert.ok(!b.dice.has(f.id));
+  assert.ok(b.stack(2, 1).length <= 2);
 });
 
 console.log(`\n${passed} tests passed`);

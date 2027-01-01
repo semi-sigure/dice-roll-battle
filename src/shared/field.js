@@ -405,13 +405,22 @@ export class Board {
       // 2段目のダイスは、1段目のダイスの上を転がっていける(ゆうれいの上には乗れない)
       if (lower.state === 'idle' && lower.h >= 0.99 && base >= 0.99 && lower.kind !== 'ghost' && !this.dropWarned(x, z)) return { ok: true };
     }
-    return { ok: false };
+    const g = base >= 0.99 ? this.upperGhost(x, z) : null; // 2段目どうしでも、ゆうれいダイスとは入れ替わる
+    return g ? { ok: true, swap: g } : { ok: false };
   }
 
-  // ゆうれいダイスを d の元の場所へ移す
+  // 2段目にあって、入れ替われるゆうれいダイス(下が止まっている普通の高さのダイスのとき)
+  upperGhost(x, z) {
+    const s = this.stack(x, z);
+    if (s.length !== 2) return null;
+    const under = this.die(s[0]), g = this.die(s[1]);
+    return g.kind === 'ghost' && g.state === 'idle' && !g.anim && under.state === 'idle' && !under.anim && under.h >= 0.99 ? g : null;
+  }
+
+  // ゆうれいダイスを d の元の場所へ移す(1段目どうし・2段目どうし)
   swapGhost(g, ox, oz, dirKey, by) {
     const opp = { N: 'S', S: 'N', E: 'W', W: 'E' }[dirKey];
-    const from = { x: g.x, z: g.z, t: g.t, n: g.n, e: g.e, base: 0 };
+    const from = { x: g.x, z: g.z, t: g.t, n: g.n, e: g.e, base: this.baseHeight(g) };
     this.removeFromCell(g);
     g.x = ox; g.z = oz;
     this.stack(ox, oz).push(g.id);
@@ -424,7 +433,7 @@ export class Board {
     const group = this.magnetGroup(d, dirKey, p.idx);
     const from = { x: d.x, z: d.z, t: d.t, n: d.n, e: d.e, base: this.baseHeight(d) };
     this.removeFromCell(d);
-    if (from.base >= 0.99) this.overwrite(nx, nz, p.idx); // 2段目に転がして、消えかけの2段目を上書き
+    this.overwrite(nx, nz, p.idx); // 行き先に消えかけの2段目があれば上書き(すぐ消える)
     this.crush(nx, nz, p.idx);
     if (swap) this.swapGhost(swap, from.x, from.z, dirKey, p.idx);
     d.x = nx; d.z = nz;
@@ -571,7 +580,8 @@ export class Board {
     let swap = null;
     if (upper) {
       // 2段目のダイスは、隣の1段目のダイスの上へ(隣が空なら床に落ちる)
-      if (ts.length === 1 && !this.clearAt(tx, tz)) {
+      swap = this.upperGhost(tx, tz); // 2段目のゆうれいダイスとは入れ替わる
+      if (swap) { /* 入れ替わる */ } else if (ts.length === 1 && !this.clearAt(tx, tz)) {
         const u = this.die(ts[0]);
         if (u.jumbo || u.state !== 'idle' || u.anim || u.h < 0.99 || u.kind === 'ghost' || this.dropWarned(tx, tz)) return false;
       } else if ((ts.length !== 0 && !this.clearAt(tx, tz)) || this.hasGhost(tx, tz)) return false;
@@ -757,7 +767,7 @@ export class Board {
     const nx = p.x + dir.dx, nz = p.z + dir.dz;
     if (!this.inBounds(nx, nz) || this.region(nx, nz) !== pi) return false;
     const t = this.topDie(nx, nz);
-    if (!t || t.state !== 'idle' || t.anim || !this.movable(t)) return false;
+    if (!t || t.state !== 'idle' || t.anim || !this.movable(t) || t.kind === 'ghost') return false; // ゆうれいダイスは持ち上げられない
     const under = this.topDie(p.x, p.z);
     const onSinkingJumbo = !!under && under.jumbo && under.state === 'sinking'; // 沈みかけのジャンボの上からは、隣のダイスを持てる
     if (!onSinkingJumbo && !this.liftReach(t, this.footLevel(p))) return false;
