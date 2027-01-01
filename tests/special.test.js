@@ -276,14 +276,52 @@ test('投げたダイスは、飛んでいるあいだも見えている(盤面�
   assert.equal(d.state, 'idle');
 });
 
-test('ゆうれいダイス: 上には乗れない・押せない', () => {
+test('ゆうれいダイス: 床を歩いて通り抜けられる(上に乗らず、押しもしない)', () => {
   const b = vs();
-  put(b, 1, 1, 3, 'ghost');
+  const g = put(b, 1, 1, 3, 'ghost'), h = put(b, 2, 1, 4, 'ghost');
   place(b, 0, 0, 1);
-  assert.equal(b.move(0, 'E'), false);
-  put(b, 2, 1, 6, 'iron');
-  place(b, 0, 2, 1);
-  assert.equal(b.move(0, 'W'), false); // 隣の高さが同じでも、ゆうれいには歩いて移れない
+  for (const x of [1, 2, 3]) {
+    assert.ok(b.move(0, 'E')); run(b, 0.5);
+    assert.equal(b.players[0].x, x); assert.equal(b.walkTop(x, 1), 0);
+  }
+  assert.equal(g.x, 1); assert.equal(h.x, 2);
+});
+
+test('ゆうれいダイス: 2段目のゆうれいの中も、1段目の上を歩いて通り抜けられる', () => {
+  const b = vs();
+  for (const x of [0, 1, 2]) put(b, x, 1, 6, 'iron');
+  const g = put(b, 1, 1, 3, 'ghost');
+  place(b, 0, 0, 1);
+  assert.ok(b.move(0, 'E')); run(b, 0.5);
+  assert.equal(b.players[0].x, 1); assert.equal(b.walkTop(1, 1), 1);
+  assert.ok(b.move(0, 'E')); run(b, 0.5);
+  assert.equal(b.players[0].x, 2); assert.equal(g.x, 1);
+});
+
+test('ゆうれいダイス: 中にいても、持つ・置く・隣を押すができ、頭上のゆうれいごと転がりはしない', () => {
+  const b = vs();
+  put(b, 1, 1, 3, 'ghost'); const d = put(b, 2, 1, 5);
+  place(b, 0, 1, 1); b.players[0].dir = 'E';
+  assert.ok(b.lift(0)); run(b, 0.3); assert.ok(b.move(0, 'E')); run(b, 0.3);
+  assert.equal(d.x, 2);
+  assert.ok(b.move(0, 'E')); run(b, 0.5); assert.equal(d.x, 3);
+  const c = vs();
+  const low = put(c, 1, 1, 6), g = put(c, 1, 1, 3, 'ghost');
+  place(c, 0, 1, 1); c.move(0, 'E'); run(c, 0.5);
+  assert.equal(low.x, 1); assert.equal(c.levelOf(g), 1);
+});
+
+test('氷ダイス: ゆうれいに当たると入れ替わって止まる(離れていても・隣でも・乗っていても・2段目でも)', () => {
+  for (const [gx, ride, upper] of [[4, false, false], [2, false, false], [4, true, false], [2, true, false], [3, false, true], [3, true, true]]) {
+    const b = vs();
+    if (upper) for (let x = 0; x < 6; x++) put(b, x, 1, 6, 'iron');
+    const d = put(b, 1, 1, 5, 'ice'), g = put(b, gx, 1, 3, 'ghost');
+    place(b, 0, ride ? 1 : 0, 1);
+    assert.ok(b.move(0, 'E')); run(b, 2);
+    const lv = upper ? 1 : 0;
+    assert.deepEqual([d.x, b.levelOf(d), d.t, g.x, b.levelOf(g)], [gx, lv, 5, 1, lv]);
+    assert.equal(b.players[0].x, ride ? gx : 0);
+  }
 });
 
 test('ゆうれいダイス: 転がしてきたダイスと場所が入れ替わる', () => {

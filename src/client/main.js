@@ -492,7 +492,7 @@ function updatePlayers(board, nowSec) {
     char.setType(p.type);
     char.setFace(faceFor(p, mood, nowSec, winner));
     char.setHandsUp(p.carry != null);
-    const top = board.topHeight(p.x, p.z);
+    const top = board.walkTop(p.x, p.z);
     let x = wx(p.x), z = wz(p.z), y = top;
     if (p.action) {
       const a = p.action;

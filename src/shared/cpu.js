@@ -36,7 +36,7 @@ export function evaluate(b, pi, baseScore) {
     }
   }
   v -= filled2 * filled2 * 0.15; // 2段目が埋まってくると危ない
-  if (b.topHeight(p.x, p.z) >= 0.95) v += 1.5; // ダイスに乗っていると転がせる
+  if (b.walkTop(p.x, p.z) >= 0.95) v += 1.5; // ダイスに乗っていると転がせる
   // 自分のフィールドのダイスが少ないほど少し良い(投げて相手に押し付ける動きにつながる)
   let own = 0;
   for (let z = r.z0; z < r.z0 + r.d; z++) for (let x = r.x0; x < r.x0 + r.w; x++) own += b.stack(x, z).length;
